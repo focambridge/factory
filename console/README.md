@@ -51,8 +51,10 @@ console/backend/             Python API (standard library HTTP server)
   jobs.py                    background jobs: runs, resumes, merges, repository set-up
   drafts.py                  Claude drafting of projects and batches
   planning_guide.md          the rules Claude follows when drafting
-  http.py                    routes
+  http.py                    routes, including the routes modules add
+  module_api.py              what a module's console code may call (part of the module API)
 console/web/                 React app (Vite + TypeScript); dist/ is the built app
+console/testing.py           helpers for end-to-end tests, also used by modules' tests
 console/tests/               end-to-end API tests with a stand-in for Claude
 ```
 
@@ -76,3 +78,7 @@ forwards API calls to the console server, which must be running. When done:
 ```
 .venv/bin/python -m pytest -q console/tests modules/acceptance/tests
 ```
+
+`console/tests/test_console.py` tests the console itself and
+`console/tests/test_modules.py` the module system, with small modules the tests
+write themselves. Neither depends on any module in `modules/`.

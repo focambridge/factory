@@ -55,7 +55,43 @@ and drafts) without any change to the web app.
 | --- | --- |
 | `acceptance` | An **acceptance spec** between the description and the tickets: a glossary and domain model (DDD), features with Given/When/Then scenarios (BDD), domain rules proven by unit tests, and architectural and financial constraints. Tickets link to it and are built **test-first** (TDD). See `modules/acceptance/README.md`. |
 
-To write a module, see the hooks in `core/modules.py`.
+A module could equally live in its own git repository, cloned into
+`modules/<name>`: the core has no code specific to any module, and its own
+tests pass with the `modules/` folder empty.
+
+### Writing a module
+
+```
+modules/<name>/
+  module.yaml       name, title, description, version, requires_api: "1.0"
+  __init__.py       MODULE = MyModule()   (a subclass of core.modules.FactoryModule)
+  tests/            the module's own tests
+```
+
+- **Hooks.** Override the `FactoryModule` methods you need: extra ticket
+  fields, gate checks, files committed at the start of a run, phases within an
+  attempt (e.g. tests first, then code), checks after the build, spend limits,
+  builder prompt lines, and console screens, routes and drafting steps. The list
+  is at the top of `core/modules.py`.
+- **The module API.** A module calls only the hooks' arguments, the functions
+  under "The core API for modules" in `core/modules.py` (load a project, its
+  tickets, run records, ticket reports, gate limits...), and, in its console
+  code, `console/backend/module_api.py`. Everything else in the factory may
+  change.
+- **Versions.** `core/modules.API_VERSION` (now `1.0`) names that promise. A
+  module says which version it was written for with `requires_api`; it loads
+  when the major number matches and its minor number is not newer. Additions
+  to the API raise the minor number, changes that can break modules the major.
+  A module that cannot load is shown with the reason on the console's guide
+  page, and the gate refuses projects that use it.
+- **Console screens** are lists of blocks (headings, text, tables, code,
+  notes, file editors, action buttons) returned by the module and drawn by
+  `console/web/src/components/ModuleBlocks.tsx`, so no web build is needed.
+- **Tests.** `console/testing.py` starts the console on a temporary copy of the
+  factory with only your module and a stand-in for Claude. See
+  `console/tests/test_modules.py` for a small module that uses most hooks, and
+  `modules/acceptance/tests` for a full one. Name test files
+  `test_<module>_*.py` so they never clash with the core's or another module's.
 
 ## Factory console
 
@@ -205,3 +241,6 @@ every acceptance criterion, plus any checks the project's modules add.
 ```
 .venv/bin/python -m pytest -q console/tests modules/acceptance/tests
 ```
+
+`console/tests` tests the core, including the module system (with throwaway
+modules); each module tests itself in `modules/<name>/tests`.

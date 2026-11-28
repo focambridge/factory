@@ -28,15 +28,14 @@ FAKE = Path(__file__).with_name("fake_claude.py")
 @pytest.fixture(scope="session")
 def console(tmp_path_factory):
     root = tmp_path_factory.mktemp("factory")
-    for name in ("config", "core", "schema", "templates", "console", "modules", "requirements.txt"):
+    for name in ("config", "core", "schema", "templates", "console", "requirements.txt"):
         src = FACTORY / name
         if src.is_dir():
             shutil.copytree(src, root / name, ignore=shutil.ignore_patterns("node_modules", "__pycache__"))
         else:
             shutil.copy2(src, root / name)
     (root / "projects").mkdir()
-    shutil.copytree(Path(__file__).with_name("fixture_project") / "demo", root / "projects" / "demo",
-                    ignore=shutil.ignore_patterns(".DS_Store"))
+    shutil.copytree(Path(__file__).with_name("fixture_project") / "demo", root / "projects" / "demo")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -181,101 +180,3 @@ def test_empty_factory_starts(tmp_path):
         assert [p["name"] for p in call(base, "GET", "/api/projects")[1]] == ["First_Project"]
     finally:
         proc.terminate()
-
-
-def test_modules_listed(console):
-    base, _ = console
-    _, config = call(base, "GET", "/api/config")
-    names = {m["name"]: m for m in config["modules"]}
-    assert "acceptance" in names and names["acceptance"]["new_project"]["label"]
-    _, guide = call(base, "GET", "/api/guide")
-    assert any(m["module"] == "acceptance" and "Test-first" in m["text"] for m in guide["modules"])
-
-
-def test_project_without_module_offers_it(console):
-    base, _ = console
-    _, project = call(base, "GET", "/api/projects/demo")
-    assert project["modules"] == []
-    assert {"module": "acceptance", "label": "Acceptance", "used": False} in project["module_tabs"]
-    status, view = call(base, "GET", "/api/projects/demo/modules/acceptance")
-    assert status == 200 and view["used"] is False
-    labels = [a["label"] for b in view["blocks"] if b["type"] == "actions" for a in b["items"]]
-    assert "Draft an acceptance spec with Claude" in labels
-    status, _ = call(base, "GET", "/api/projects/demo/modules/nonesuch")
-    assert status == 404
-
-
-def test_spec_first_draft(console):
-    base, root = console
-    job = wait(base, call(base, "POST", "/api/drafts", {"name": "D901_Greeter", "modules": ["acceptance"],
-                                                        "description": "A tiny tool that greets people politely."})[1]["id"])
-    assert job["status"] == "succeeded", job["lines"]
-    draft_id = job["result"]["draft_id"]
-    _, d = call(base, "GET", f"/api/drafts/{draft_id}")
-    # Step 1: the spec only. The ticket Claude wrote anyway was dropped.
-    assert d["stage"] == "spec" and d["no_tickets"] is True
-    assert not any("/tickets/" in f for f in d["files"])
-    assert "acceptance/features/F1-greet.yaml" in d["files"]
-    assert d["check"]["ready"] is True, d["check"]
-    assert "modules: [acceptance]" in (root / "work" / "drafts" / draft_id / "project.yaml").read_text()
-    blocks = d["module_blocks"][0]["blocks"]
-    approve = next(a for b in blocks if b["type"] == "actions" for a in b["items"])
-    assert approve["label"] == "Approve the spec and draft the tickets" and not approve["disabled"]
-    # Step 2: approve; Claude drafts the tickets; the approved spec is kept as it was.
-    job = call(base, "POST", approve["path"])[1]
-    job = wait(base, job["id"])
-    assert job["status"] == "succeeded", job["lines"]
-    _, d = call(base, "GET", f"/api/drafts/{draft_id}")
-    assert d["stage"] == "tickets"
-    settings = (root / "work" / "drafts" / draft_id / "acceptance" / "acceptance.yaml").read_text()
-    assert "status: approved" in settings and "tdd: strict" in settings
-    assert d["check"]["ready"] is True, d["check"]
-    assert d["files"]["services/tool/tickets/batch-1/001-greet.yaml"]["ticket"]["acceptance"] == {
-        "implements": ["F1-S1", "R1"]}
-    status, saved = call(base, "POST", f"/api/drafts/{draft_id}/save")
-    assert status == 200
-    # The saved project uses the module: its ticket shows the linked scenario.
-    _, t = call(base, "GET", "/api/projects/D901_Greeter/units/tool/batches/batch-1/tickets/001-greet.yaml")
-    assert t["check"]["verdict"] == "READY", t["check"]
-    assert "features/" in t["effective"]["scope"]["protected_paths"]
-    texts = [b.get("text", "") for s in t["module_blocks"] for b in s["blocks"]]
-    assert any("Scenario: F1-S1 Greet Ann" in x for x in texts)
-    _, view = call(base, "GET", "/api/projects/D901_Greeter/modules/acceptance")
-    assert view["used"] is True
-    assert any(b["type"] == "stats" for b in view["blocks"])
-
-
-def test_retrofit_existing_project(console):
-    base, root = console
-    job = call(base, "POST", "/api/modules/acceptance/projects/demo/retrofit", {"notes": "Keep it small."})[1]
-    job = wait(base, job["id"])
-    assert job["status"] == "succeeded", job["lines"]
-    draft_id = job["result"]["draft_id"]
-    _, d = call(base, "GET", f"/api/drafts/{draft_id}")
-    assert d["mode"] == "layer" and d["layer"] == "acceptance"
-    assert sorted(d["files"]) == ["acceptance/acceptance.yaml", "acceptance/domain.yaml",
-                                  "acceptance/features/F1-greet.yaml", "project.yaml"]
-    assert d["check"]["ready"] is True, d["check"]
-    status, d = call(base, "POST", f"/api/modules/acceptance/drafts/{draft_id}/approve")
-    assert status == 200 and d["stage"] == "approved"
-    status, saved = call(base, "POST", f"/api/drafts/{draft_id}/save")
-    assert status == 200, saved
-    _, project = call(base, "GET", "/api/projects/demo")
-    assert project["modules"] == ["acceptance"]
-    assert any("not covered by any ticket yet: F1-S1, R1" in w for w in project["check"]["warnings"])
-    _, view = call(base, "GET", "/api/projects/demo/modules/acceptance")
-    labels = [a["label"] for b in view["blocks"] if b["type"] == "actions" for a in b["items"]]
-    assert "Draft tickets for the 2 uncovered item(s)" in labels
-    # Editing a spec file through the module's route re-checks it; bad YAML is refused.
-    status, _ = call(base, "PUT", "/api/modules/acceptance/projects/demo/file",
-                     {"path": "acceptance/domain.yaml", "raw": "glossary: [unclosed"})
-    assert status == 400
-    status, _ = call(base, "PUT", "/api/modules/acceptance/projects/demo/file",
-                     {"path": "../project.yaml", "raw": "name: x"})
-    assert status == 400
-    # Stop using it: the tab offers it again; the files stay.
-    status, view = call(base, "POST", "/api/modules/acceptance/projects/demo/stop")
-    assert status == 200 and view["used"] is False
-    assert (root / "projects" / "demo" / "acceptance" / "acceptance.yaml").is_file()
-    _, project = call(base, "GET", "/api/projects/demo")
-    assert project["modules"] == []

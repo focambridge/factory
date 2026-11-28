@@ -252,20 +252,10 @@ def _force_project_identity(d: Path, name: str, module_names: list | None = None
 
 def add_modules(path: Path, module_names: list) -> None:
     """Make sure project.yaml lists these modules, keeping its comments."""
-    text = path.read_text()
     try:
-        current = list((yaml.safe_load(text) or {}).get("modules") or [])
+        modules.set_project_modules(path, add=module_names)
     except yaml.YAMLError:
         return
-    wanted = current + [m for m in module_names if m not in current]
-    if wanted == current:
-        return
-    line = f"modules: [{', '.join(wanted)}]"
-    if re.search(r"^modules:.*(\n[ \t]+-.*)*", text, re.M):
-        text = re.sub(r"^modules:.*(\n[ \t]+-.*)*", line, text, count=1, flags=re.M)
-    else:
-        text = text.rstrip("\n") + f"\n{line}\n"
-    path.write_text(text)
 
 
 def check_draft(d: Path) -> dict:

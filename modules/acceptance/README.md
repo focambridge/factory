@@ -122,15 +122,21 @@ cover it and whether a build has proven it ("Proven, red first").
 
 ## How it plugs in
 
-This folder is a factory module (see `core/modules.py`). The core loads it only
-for projects that list it in `modules:`. Remove the folder and the factory
-still runs; a project that still lists it is refused with a clear message.
-Its console screens are described by `console.py` and drawn by the console's
-generic module renderer, so no web build is needed.
+This folder is a factory module (see "Writing a module" in the factory's
+README). The core loads it only for projects that list it in `modules:`.
+Remove the folder and the factory still runs; a project that still lists it is
+refused with a clear message.
+
+It is written for module API 1.0 (`requires_api` in `module.yaml`) and uses
+only that API: the hooks, `core.modules` and, in `console.py`,
+`console.backend.module_api`. Its console screens are blocks drawn by the
+console's generic renderer, so no web build is needed. Its tests, including
+its console tests and their stand-in for Claude, live here too, so it could be
+kept in its own repository and cloned into `modules/acceptance`.
 
 ```
 modules/acceptance/
-  module.yaml          name, title, version
+  module.yaml          name, title, version, requires_api
   __init__.py          MODULE: the hooks (module.py)
   spec.py              loading, validation, Gherkin
   checks.py            gate checks and coverage
@@ -139,5 +145,6 @@ modules/acceptance/
   planning.md          the rules Claude follows when drafting a spec and tickets
   schema/              JSON Schemas for each file and the ticket field
   templates/           a blank spec to copy
-  tests/               python -m pytest -q modules/acceptance/tests
+  tests/               gate, runner and console tests:
+                       .venv/bin/python -m pytest -q modules/acceptance/tests
 ```

@@ -114,6 +114,7 @@ class AcceptanceModule(modules.FactoryModule):
 
     def new_project_option(self) -> dict | None:
         return {"label": "Add acceptance criteria and tests (TDD)",
+                "button": "Draft the acceptance spec with Claude",
                 "help": "Claude first drafts an acceptance spec for you to review: a glossary and domain model, "
                         "features with Given/When/Then scenarios, domain rules for unit tests, and architectural "
                         "and financial constraints. Once you approve it, Claude drafts tickets that build it "

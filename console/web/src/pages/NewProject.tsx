@@ -84,7 +84,7 @@ export function NewProjectPage() {
               disabled={!nameOk || desc.trim().length < 30}
               onClick={() => api.post("/api/drafts", { name, description: desc, modules: chosen }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
             >
-              {chosen.length ? "Draft the acceptance spec with Claude" : "Draft the project with Claude"}
+              {options.find((m: any) => chosen.includes(m.name) && m.new_project.button)?.new_project.button || "Draft the project with Claude"}
             </button>
           </div>
           <div className="card">

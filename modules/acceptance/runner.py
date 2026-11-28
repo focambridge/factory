@@ -21,24 +21,23 @@ would go over.
 """
 from __future__ import annotations
 
-import json
 import re
 import shlex
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from core import modules
-from core import project as proj
 
 from . import checks
 from . import spec as sp
 
 NAME = "acceptance"
 SETUP_COMMANDS = ("install", "setup")   # ticket commands run before a red check, if present
+LABELS = {"test": "Test passes", "red": "Test fails first", "constraint": "Constraint"}
 
 
 def check(cid: str, kind: str, status: str, **extra) -> dict:
-    return modules.check(NAME, cid, kind, status, **extra)
+    return modules.check(NAME, cid, kind, status, label=LABELS.get(kind, kind), **extra)
 
 
 # --------------------------------------------------------------- test results
@@ -155,19 +154,14 @@ def spend_limits(spec: sp.Spec, run: modules.RunContext) -> list:
             continue
         period = (c.get("limit") or {}).get("period", "project")
         spent = 0.0
-        if run.project.runs.is_dir():
-            for f in run.project.runs.glob("*.json"):
-                try:
-                    state = json.loads(f.read_text())
-                except (OSError, ValueError):
-                    continue
-                if state.get("run_id") == run.state.get("run_id"):
-                    continue
-                if period == "batch" and Path(state.get("batch", "")).resolve() != run.batch_dir.resolve():
-                    continue
-                if c.get("units") and str(state.get("unit", "")).split("/")[-1] not in c["units"]:
-                    continue
-                spent += sum(float(t.get("cost_usd") or 0) for t in state.get("tickets") or [])
+        for state in modules.run_records(run.project):
+            if state.get("run_id") == run.state.get("run_id"):
+                continue
+            if period == "batch" and Path(state.get("batch", "")).resolve() != run.batch_dir.resolve():
+                continue
+            if c.get("units") and str(state.get("unit", "")).split("/")[-1] not in c["units"]:
+                continue
+            spent += sum(float(t.get("cost_usd") or 0) for t in state.get("tickets") or [])
         out.append(modules.SpendLimit(label=f"{c['id']}: build budget per {period}",
                                       limit_usd=float(c["limit"]["amount"]), spent_usd=round(spent, 4)))
     return out
@@ -305,10 +299,7 @@ def established(spec: sp.Spec, ctx: modules.CheckContext, cid: str) -> bool:
     for t in checks.ticket_index(ctx.project):
         if t["unit"] != ctx.unit.name or cid not in t["links"]["constraints"] or t["id"] == ctx.ticket.get("id"):
             continue
-        if t["id"] in state_done:
-            return True
-        if proj.is_git_repo(ctx.project.workspace) and proj.merged_commit(
-                ctx.project.workspace, ctx.project.base_branch, str(t["id"])):
+        if t["id"] in state_done or modules.is_merged(ctx.project, t["id"]):
             return True
     return False
 

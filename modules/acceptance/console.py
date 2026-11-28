@@ -7,12 +7,13 @@ heading, text, markdown, note, stats, table, code, details, file, actions.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import re
 import shutil
 from pathlib import Path
 
 import yaml
+
+from core import modules
 
 from . import checks
 from . import spec as sp
@@ -27,19 +28,10 @@ TICKETS_FEEDBACK = (
     "'Tickets in a project with an acceptance spec'. Return every file of the draft again.")
 
 
-def _fx():
-    from console.backend import factory as fx
-    return fx
-
-
-def _drafts():
-    from console.backend import drafts
-    return drafts
-
-
-def _jobs():
-    from console.backend import jobs
-    return jobs
+def _api():
+    """The console's API for modules (imported only when the console calls this module)."""
+    from console.backend import module_api
+    return module_api
 
 
 def api(project: str, tail: str) -> str:
@@ -80,17 +72,10 @@ def contexts_block(spec: sp.Spec) -> list:
     return [{"type": "table", "columns": ["Context", "Unit", "Responsible for", "Domain objects"], "rows": rows}]
 
 
-def status_of(fx, project, tid: str, merged: set, run_states: list) -> dict:
-    return fx.ticket_status(tid, merged, run_states) if tid else {"status": "not_built", "label": "Not built yet"}
-
-
 def evidence_for(project, tid: str, item_id: str) -> dict | None:
     """What the ticket's latest build proved about one scenario or rule."""
-    try:
-        report = json.loads((project.artifacts / str(tid) / "report.json").read_text())
-    except (OSError, ValueError):
-        return None
-    if report.get("status") not in ("done", "awaiting_approval") or not report.get("attempts"):
+    report = modules.ticket_report(project, tid) if tid else None
+    if not report or report.get("status") not in ("done", "awaiting_approval") or not report.get("attempts"):
         return None
     last = report["attempts"][-1]
     all_checks = list(last.get("checks") or [])
@@ -105,17 +90,15 @@ def evidence_for(project, tid: str, item_id: str) -> dict | None:
 
 
 def coverage_rows(project, spec: sp.Spec, ids: list, describe) -> list:
-    fx = _fx()
     cov = checks.coverage(project, spec)
-    tickets = sorted({x["ticket"] for i in ids for x in cov.get(i, []) if x.get("ticket")})
-    merged = fx._merged_ids(project, tickets)
-    run_states = fx.runs(project)
+    tickets = sorted({str(x["ticket"]) for i in ids for x in cov.get(i, []) if x.get("ticket")})
+    statuses = _api().ticket_statuses(project, tickets)
     rows = []
     for i in ids:
         linked = [x for x in cov.get(i, []) if x["link"] in checks.LINKS]
         cells, proof = [], None
         for x in linked:
-            st = status_of(fx, project, x["ticket"], merged, run_states)
+            st = statuses.get(str(x["ticket"])) or {"status": "not_built", "label": "Not built yet"}
             tone = {"merged": "good", "built": "info", "awaiting_approval": "warn", "failed": "bad"}.get(
                 st["status"], "muted")
             cells.append({"text": f"{x['ticket']}{' (verifies)' if x['link'] == 'verifies' else ''}", "tone": tone,
@@ -354,41 +337,38 @@ def ticket_blocks(module, project, unit, ticket: dict) -> list:
 # ----------------------------------------------------------------- the routes
 
 def routes(module) -> list:
-    fx = _fx
-
-    def project_of(p):
-        project = fx().load(p)
-        return project
-
     def approve(req, q, body, p):
-        project = project_of(p)
+        api = _api()
+        project = api.load_project(p)
         spec = sp.load(project.dir)
         if spec is None:
-            raise fx().BadRequest("there is no acceptance spec to approve")
+            raise api.BadRequest("there is no acceptance spec to approve")
         if spec.errors:
-            raise fx().BadRequest("fix the spec's errors first: " + "; ".join(spec.errors[:3]))
+            raise api.BadRequest("fix the spec's errors first: " + "; ".join(spec.errors[:3]))
         approve_file(spec.dir / sp.SETTINGS_FILE)
-        return fx().module_view(project.name, NAME)
+        return api.module_view(project.name, NAME)
 
     def save_file(req, q, body, p):
-        project = project_of(p)
+        api = _api()
+        project = api.load_project(p)
         rel = str(body.get("path", ""))
         if not SPEC_FILE.match(rel):
-            raise fx().BadRequest("only files of the acceptance spec can be saved here")
+            raise api.BadRequest("only files of the acceptance spec can be saved here")
         raw = str(body.get("raw", ""))
         try:
             data = yaml.safe_load(raw)
         except yaml.YAMLError as exc:
-            raise fx().BadRequest(f"not saved: {exc}") from exc
+            raise api.BadRequest(f"not saved: {exc}") from exc
         if data is not None and not isinstance(data, dict):
-            raise fx().BadRequest("not saved: the file must be a YAML mapping")
-        target = fx().safe_child(project.dir, rel)
+            raise api.BadRequest("not saved: the file must be a YAML mapping")
+        target = api.project_path(project, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(raw if raw.endswith("\n") else raw + "\n")
-        return fx().module_view(project.name, NAME)
+        return api.module_view(project.name, NAME)
 
     def new_feature(req, q, body, p):
-        project = project_of(p)
+        api = _api()
+        project = api.load_project(p)
         fdir = project.dir / sp.SPEC_DIR / sp.FEATURES_DIR
         fdir.mkdir(parents=True, exist_ok=True)
         spec = sp.load(project.dir)
@@ -402,16 +382,17 @@ def routes(module) -> list:
         if units:
             text = re.sub(r"^unit: app\b.*$", f"unit: {units[0]}", text, count=1, flags=re.M)
         (fdir / f"F{n}-new-feature.yaml").write_text(text)
-        return fx().module_view(project.name, NAME)
+        return api.module_view(project.name, NAME)
 
     def retrofit(req, q, body, p):
-        project = project_of(p)
-        return _drafts().start_layer_draft(
-            project.name, NAME, str(body.get("notes", "")), f"Draft an acceptance spec for {project.name}",
-            {"stage": "spec"}).view()
+        api = _api()
+        project = api.load_project(p)
+        return api.start_layer_draft(project.name, NAME, str(body.get("notes", "")),
+                                     f"Draft an acceptance spec for {project.name}", {"stage": "spec"})
 
     def start(req, q, body, p):
-        project = project_of(p)
+        api = _api()
+        project = api.load_project(p)
         target = project.dir / sp.SPEC_DIR
         if not (target / sp.SETTINGS_FILE).is_file():
             shutil.copytree(TEMPLATES, target, dirs_exist_ok=True)
@@ -420,51 +401,42 @@ def routes(module) -> list:
                 for f in target.rglob("*.yaml"):
                     text = f.read_text().replace("unit: app", f"unit: {services[0]}")
                     f.write_text(re.sub(r"^  app:", f"  {services[0]}:", text, flags=re.M))
-        _drafts().add_modules(project.source, [NAME])
-        return fx().module_view(project.name, NAME)
+        api.set_project_modules(project, add=[NAME])
+        return api.module_view(project.name, NAME)
 
     def stop(req, q, body, p):
-        project = project_of(p)
-        text = project.source.read_text()
-        data = yaml.safe_load(text) or {}
-        remaining = [m for m in data.get("modules") or [] if m != NAME]
-        if remaining:
-            text = re.sub(r"^modules:.*(\n[ \t]+-.*)*", f"modules: [{', '.join(remaining)}]", text, count=1,
-                          flags=re.M)
-        else:
-            text = re.sub(r"^modules:.*(\n[ \t]+-.*)*\n?", "", text, count=1, flags=re.M)
-        project.source.write_text(text)
-        return fx().module_view(project.name, NAME)
+        api = _api()
+        project = api.load_project(p)
+        api.set_project_modules(project, remove=[NAME])
+        return api.module_view(project.name, NAME)
 
     def approve_draft(req, q, body, d):
-        drafts, jobs = _drafts(), _jobs()
-        ddir = drafts._draft_dir(d)
-        meta = drafts._meta(ddir)
+        api = _api()
+        ddir, meta = api.open_draft(d)
         spec = sp.load(ddir)
         if spec is None:
-            raise fx().BadRequest("the draft has no acceptance/acceptance.yaml")
+            raise api.BadRequest("the draft has no acceptance/acceptance.yaml")
         result = check_draft(module, ddir, None, {**meta, "stage": "spec"})
         if result["errors"]:
-            raise fx().BadRequest("fix the spec first: " + "; ".join(result["errors"][:3]))
+            raise api.BadRequest("fix the spec first: " + "; ".join(result["errors"][:3]))
         approve_file(spec.dir / sp.SETTINGS_FILE)
         meta["keep"] = sorted(set(meta.get("keep") or []) | {"acceptance/"})
         meta["history"].append({"at": dt.datetime.now().timestamp(), "action": "approved the acceptance spec"})
         if meta["mode"] == "project" and meta.get("stage") == "spec":
             meta.update(stage="tickets", no_tickets=False)
-            drafts._save_meta(ddir, meta)
+            api.save_draft_meta(ddir, meta)
 
             def work(job):
-                drafts.redraft(ddir, meta, TICKETS_FEEDBACK, job, keep=("acceptance/",))
+                api.redraft(ddir, meta, TICKETS_FEEDBACK, job, keep=("acceptance/",))
                 job.log("Tickets drafted.")
                 return {"draft_id": d}
 
-            return jobs.start_callable("draft", f"Draft the tickets for {meta['name']}", None, work,
-                                       {"draft_id": d, "name": meta["name"]}).view()
+            return api.start_job(f"Draft the tickets for {meta['name']}", None, work,
+                                 {"draft_id": d, "name": meta["name"]})
         meta["stage"] = "approved"
-        drafts._save_meta(ddir, meta)
-        meta["check"] = drafts.check_draft(ddir)
-        drafts._save_meta(ddir, meta)
-        return drafts.draft_detail(d)
+        api.save_draft_meta(ddir, meta)
+        api.recheck_draft(ddir, meta)
+        return api.draft_detail(d)
 
     return [
         ("POST", f"/api/modules/{NAME}/projects/{{p}}/approve", approve),
@@ -539,10 +511,8 @@ def draft_prompt(module, mode: str, meta: dict, d: Path | None) -> list:
         lines += spec_files_text(d) if d else []
         spec = sp.load(d) if d else None
         if spec is not None and not spec.errors:
-            from core import project as proj
             try:
-                from core.ticket_check import dor_check
-                project = proj.load_project(d, dor_check.PROJECT_SCHEMA_PATH, dor_check.UNIT_SCHEMA_PATH)
+                project = modules.load_project(d)
                 cov = checks.coverage(project, spec)
                 gaps = [i for i in spec.all_items() if not any(x["link"] in checks.LINKS for x in cov.get(i, []))]
                 lines.append("Not covered by any ticket yet: " + (", ".join(gaps) if gaps else "(none)"))
@@ -566,11 +536,9 @@ def draft_prompt(module, mode: str, meta: dict, d: Path | None) -> list:
 def check_draft(module, d: Path, project, meta: dict) -> dict:
     spec = sp.load(d)
     if project is None:
-        from core import project as proj
-        from core.ticket_check import dor_check
         try:
-            project = proj.load_project(d, dor_check.PROJECT_SCHEMA_PATH, dor_check.UNIT_SCHEMA_PATH)
-        except proj.ProjectError as exc:
+            project = modules.load_project(d)
+        except modules.ProjectError as exc:
             return {"ready": False, "errors": [str(exc)], "warnings": []}
     errors, warnings = checks.check_project(project, spec)
     if meta.get("stage") == "spec":

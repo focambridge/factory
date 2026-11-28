@@ -228,12 +228,6 @@ function Evidence({ t, project }: { t: any; project: string }) {
   );
 }
 
-const CHECK_KIND: Record<string, string> = {
-  test: "Test passes",
-  red: "Test fails first",
-  constraint: "Constraint",
-};
-
 /** Checks recorded by modules: [{module, id, kind, status, detail, command, log}]. */
 function ChecksTable({ checks, open }: { checks: any[]; open: (log: string) => void }) {
   return (
@@ -242,7 +236,7 @@ function ChecksTable({ checks, open }: { checks: any[]; open: (log: string) => v
         {checks.map((c: any, i: number) => (
           <tr key={i}>
             <td style={{ width: 90 }}><b>{c.id}</b></td>
-            <td style={{ width: 140 }} className="small">{CHECK_KIND[c.kind] || c.kind}</td>
+            <td style={{ width: 140 }} className="small">{c.label || c.kind}</td>
             <td className="small">{c.detail}</td>
             <td style={{ width: 90 }}>
               <Chip tone={c.status === "pass" ? "good" : c.status === "manual" ? "warn" : c.status === "skipped" ? "muted" : "bad"}>

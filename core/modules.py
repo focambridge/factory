@@ -3,7 +3,7 @@
 The core factory works on its own: a description, tickets, the gate and the
 runner. A module adds a layer on top of that, for the projects that ask for it.
 
-    modules/<name>/module.yaml     name, title, description, version
+    modules/<name>/module.yaml     name, title, description, version, requires_api
     modules/<name>/__init__.py     defines MODULE: an instance of a FactoryModule subclass
 
 A module is *installed* when its folder is in modules/ (config paths.modules).
@@ -50,10 +50,22 @@ The console (see console/backend)
 
 Blocks are plain dicts the console draws (see console/web/src/components/ModuleBlocks.tsx),
 so a module needs no change to the web app.
+
+The module API
+    A module uses only the hooks above, the data classes in this file, the
+    functions under "The core API for modules" below, the Project and Unit
+    objects they return (core/project.py), and, in its console code,
+    console/backend/module_api.py. Nothing else in the factory is promised to
+    stay the same. API_VERSION names this promise: a module says which version
+    it was written for in module.yaml (requires_api: "1.0"); it loads when the
+    major number matches and its minor number is not newer than the factory's.
+    Additions raise the minor number; changes that can break a module raise the
+    major number.
 """
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import types
 from dataclasses import dataclass, field
@@ -62,6 +74,9 @@ from typing import Any, Callable
 
 import yaml
 
+from core.project import Project, ProjectError, Unit, escapes, path_matches  # noqa: F401  (part of the API)
+
+API_VERSION = "1.0"
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "factory_modules"
 PASSING = {"pass", "manual", "skipped", "indirect"}
@@ -135,7 +150,11 @@ class CheckContext:
 
 
 def check(module: str, cid: str, kind: str, status: str, **extra) -> dict:
-    """A check result. status: pass | fail | manual | skipped."""
+    """A check result for a ticket's evidence.
+
+    status: pass | fail | manual | skipped. Optional extras: label (how the console
+    names the kind of check, e.g. "Test passes"), detail, command, log, phase.
+    """
     return {"module": module, "id": cid, "kind": kind, "status": status, **extra}
 
 
@@ -255,6 +274,11 @@ def load(name: str) -> FactoryModule:
         info = yaml.safe_load((folder / "module.yaml").read_text()) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise ModuleError(f"{folder}/module.yaml: {exc}") from exc
+    if not isinstance(info, dict):
+        raise ModuleError(f"{folder}/module.yaml must be a YAML mapping")
+    problem = api_problem(info.get("requires_api"))
+    if problem:
+        raise ModuleError(f"module {name!r} {problem}")
     if PACKAGE not in sys.modules:
         pkg = types.ModuleType(PACKAGE)
         pkg.__path__ = [str(_modules_dir)]
@@ -281,6 +305,20 @@ def load(name: str) -> FactoryModule:
     module.dir = folder
     _loaded[name] = module
     return module
+
+
+def api_problem(required) -> str | None:
+    """Why a module written for API version `required` cannot load here, or None."""
+    if required is None:
+        return f'does not say which module API it needs: add requires_api: "{API_VERSION}" to its module.yaml'
+    try:
+        major, minor = (int(x) for x in str(required).strip().split(".")[:2])
+        have_major, have_minor = (int(x) for x in API_VERSION.split(".")[:2])
+    except ValueError:
+        return f"has requires_api {required!r}; expected a version such as \"{API_VERSION}\""
+    if major != have_major or minor > have_minor:
+        return f"needs module API {required}, but this factory provides {API_VERSION}"
+    return None
 
 
 def describe() -> list:
@@ -336,3 +374,94 @@ def owner_of_property(key: str) -> str | None:
         except ModuleError:
             continue
     return None
+
+
+# ------------------------------------------------------- the core API for modules
+#
+# Functions a module may call. They need the factory's config to have been
+# applied (the gate, the runner and the console do that before using modules).
+
+@dataclass
+class TicketFile:
+    unit: Any            # core.project.Unit
+    batch: Path          # the batch folder
+    path: Path           # the ticket file
+    data: dict | None    # the parsed YAML, or None when it cannot be read
+
+
+def load_project(project_dir: Path) -> Project:
+    """Load the project in a folder (a real project or a draft). Raises ProjectError."""
+    from core import project as proj
+    from core.ticket_check import dor_check
+    return proj.load_project(Path(project_dir), dor_check.PROJECT_SCHEMA_PATH, dor_check.UNIT_SCHEMA_PATH)
+
+
+def gate_limits() -> dict:
+    """The gate's limits from the config, e.g. max_acceptance_criteria."""
+    from core.ticket_check import dor_check
+    names = {"max_size": "MAX_SIZE", "max_acceptance_criteria": "MAX_CRITERIA",
+             "max_affected_paths": "MAX_AFFECTED_PATHS", "max_files_estimate": "MAX_FILES_ESTIMATE",
+             "max_components": "MAX_COMPONENTS", "max_interfaces": "MAX_INTERFACES"}
+    return {key: getattr(dor_check, attr) for key, attr in names.items() if hasattr(dor_check, attr)}
+
+
+def project_tickets(project: Project) -> list:
+    """Every ticket file in the project, in unit, batch and file order."""
+    from core import project as proj
+    out = []
+    for unit in project.units.values():
+        for batch in unit.batches():
+            for path in proj.ticket_files(batch):
+                try:
+                    data = yaml.safe_load(path.read_text())
+                except (OSError, yaml.YAMLError):
+                    data = None
+                out.append(TicketFile(unit=unit, batch=batch, path=path, data=data if isinstance(data, dict) else None))
+    return out
+
+
+def run_records(project: Project) -> list:
+    """The project's run records (runs/<run-id>.json), newest first."""
+    out = []
+    if project.runs.is_dir():
+        for f in sorted(project.runs.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            try:
+                out.append(json.loads(f.read_text()))
+            except (OSError, ValueError):
+                continue
+    return out
+
+
+def ticket_report(project: Project, ticket_id: str) -> dict | None:
+    """The runner's report for a ticket's latest build (artifacts/<id>/report.json), if any."""
+    try:
+        return json.loads((project.artifacts / str(ticket_id) / "report.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def is_merged(project: Project, ticket_id: str) -> bool:
+    """Is the ticket's commit in the project's base branch (so it counts as done)?"""
+    from core import project as proj
+    return proj.is_git_repo(project.workspace) and bool(
+        proj.merged_commit(project.workspace, project.base_branch, str(ticket_id)))
+
+
+def set_project_modules(project_yaml: Path, add: list = (), remove: list = ()) -> list:
+    """Add modules to, or remove them from, a project.yaml's modules list, keeping its
+    comments. Returns the new list."""
+    import re
+    path = Path(project_yaml)
+    text = path.read_text()
+    current = list((yaml.safe_load(text) or {}).get("modules") or [])
+    wanted = [m for m in current if m not in remove] + [m for m in add if m not in current and m not in remove]
+    if wanted == current:
+        return current
+    block = re.compile(r"^modules:.*(\n[ \t]+-.*)*\n?", re.M)
+    line = f"modules: [{', '.join(wanted)}]\n" if wanted else ""
+    if block.search(text):
+        text = block.sub(line, text, count=1)
+    elif line:
+        text = text.rstrip("\n") + "\n" + line
+    path.write_text(text)
+    return wanted

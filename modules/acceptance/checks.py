@@ -4,9 +4,7 @@ from __future__ import annotations
 import re
 from collections import Counter, defaultdict
 
-import yaml
-
-from core import project as proj
+from core import modules
 from core.modules import Findings
 
 from . import spec as sp
@@ -47,7 +45,7 @@ def literal_prefix(pattern: str) -> str:
 def is_test_path(path: str, tests: list) -> bool:
     """Is a unit-relative path (or pattern) inside the unit's test paths?"""
     prefix = literal_prefix(path)
-    return any(proj.path_matches(path, t) or (literal_prefix(t) and prefix.startswith(literal_prefix(t)))
+    return any(modules.path_matches(path, t) or (literal_prefix(t) and prefix.startswith(literal_prefix(t)))
                for t in tests)
 
 
@@ -62,19 +60,13 @@ def may_overlap(a: str, b: str) -> bool:
 def ticket_index(project) -> list:
     """Every ticket in the project that links the spec: id, unit, batch, file, links."""
     out = []
-    for unit in project.units.values():
-        for batch in unit.batches():
-            for path in proj.ticket_files(batch):
-                try:
-                    data = yaml.safe_load(path.read_text())
-                except (OSError, yaml.YAMLError):
-                    continue
-                if not isinstance(data, dict):
-                    continue
-                found = links(data)
-                if any(found.values()):
-                    out.append({"id": data.get("id"), "unit": unit.name, "batch": batch.name, "file": path.name,
-                                "sequence": data.get("sequence"), "links": found})
+    for t in modules.project_tickets(project):
+        if t.data is None:
+            continue
+        found = links(t.data)
+        if any(found.values()):
+            out.append({"id": t.data.get("id"), "unit": t.unit.name, "batch": t.batch.name, "file": t.path.name,
+                        "sequence": t.data.get("sequence"), "links": found})
     return out
 
 
@@ -119,7 +111,7 @@ def check_project(project, spec: sp.Spec | None) -> tuple:
         elif units[name].kind != "service":
             warnings.append(f"acceptance.yaml units: {name} is an integration; features usually belong to services")
         fdir = str(s.get("features_dir") or sp.DEFAULT_FEATURES_DIR)
-        if proj.escapes(fdir):
+        if modules.escapes(fdir):
             errors.append(f"acceptance.yaml units.{name}.features_dir {fdir!r} must stay inside the unit")
 
     # ids are unique, scenarios carry their feature's id
@@ -245,8 +237,7 @@ def check_ticket(ticket: dict, project, unit, spec: sp.Spec | None) -> Findings:
         elif not spec.applies_to(c, unit.name):
             found.needs_info.append(f"constraint {cid} does not apply to unit {unit.name}")
 
-    from core.ticket_check import dor_check  # loaded by then; limits come from the config
-    limit = getattr(dor_check, "MAX_CRITERIA", 7)
+    limit = int(modules.gate_limits().get("max_acceptance_criteria", 7))
     if len(impl) + len(ver) > limit:
         found.decompose.append(f"links {len(impl) + len(ver)} scenarios and rules; at most {limit} per ticket")
 
