@@ -12,7 +12,9 @@ export function NewProjectPage() {
   const { data: config } = useApi<any>("/api/config");
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const options = (config?.modules || []).filter((m: any) => m.new_project && !m.error);
   const [job, setJob] = useState<string | null>(null);
   const nameOk = NAME.test(name);
   return (
@@ -56,6 +58,23 @@ export function NewProjectPage() {
                 placeholder="Describe it as you would to a developer: what it is for, who uses it, what they do with it, what it should produce, and any technology you want (for example React, or a Python command-line tool)." />
               <small>{desc.trim().length < 30 ? "A sentence or two at least." : `${desc.trim().split(/\s+/).length} words`}</small>
             </label>
+            {options.length > 0 && (
+              <div className="field" style={{ marginBottom: 14 }}>
+                <span style={{ display: "block", fontWeight: 600, marginBottom: 4 }}>Optional layers</span>
+                {options.map((m: any) => (
+                  <label key={m.name} className="row" style={{ alignItems: "flex-start", gap: 8, marginBottom: 6, flexWrap: "nowrap", cursor: "pointer" }}>
+                    <input type="checkbox" checked={chosen.includes(m.name)} style={{ marginTop: 4, flex: "none" }}
+                      onChange={(e) => setChosen(e.target.checked ? [...chosen, m.name] : chosen.filter((x) => x !== m.name))} />
+                    <span style={{ flex: 1 }}>
+                      <b>{m.new_project.label}</b>
+                      <br />
+                      <small className="muted">{m.new_project.help}</small>
+                    </span>
+                  </label>
+                ))}
+                <small className="muted">Leave these off and the factory works from the description alone, as usual.</small>
+              </div>
+            )}
             {config && !config.claude_installed && (
               <Note tone="warn">Claude Code is not installed on this computer, so drafting will fail. Install it and run <code>claude</code> once to sign in.</Note>
             )}
@@ -63,9 +82,9 @@ export function NewProjectPage() {
             <button
               className="btn btn-primary"
               disabled={!nameOk || desc.trim().length < 30}
-              onClick={() => api.post("/api/drafts", { name, description: desc }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
+              onClick={() => api.post("/api/drafts", { name, description: desc, modules: chosen }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
             >
-              Draft the project with Claude
+              {chosen.length ? "Draft the acceptance spec with Claude" : "Draft the project with Claude"}
             </button>
           </div>
           <div className="card">

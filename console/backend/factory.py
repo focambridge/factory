@@ -22,6 +22,7 @@ import sys  # noqa: E402
 if str(FACTORY_ROOT) not in sys.path:
     sys.path.insert(0, str(FACTORY_ROOT))
 
+from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
 from core.ticket_check import dor_check  # noqa: E402
 
@@ -75,6 +76,7 @@ def public_config() -> dict:
             "disallowed_tools": claude.get("disallowed_tools", []),
         },
         "claude_installed": shutil.which(str(claude.get("command", "claude"))) is not None,
+        "modules": modules.describe(),
     }
 
 
@@ -242,6 +244,7 @@ def project_summary(name: str) -> dict:
         "ticket_count": len(ids),
         "merged_count": len(merged),
         "last_run": _run_summary(run_states[0]) if run_states else None,
+        "modules": list(project.modules),
     }
 
 
@@ -287,6 +290,7 @@ def project_detail(name: str) -> dict:
         "check": {"errors": errors, "warnings": warnings},
         "units": units,
         "runs": [_run_summary(s) for s in run_states],
+        "module_tabs": module_tabs(project),
     }
 
 
@@ -325,12 +329,17 @@ def ticket_detail(name: str, unit_name: str, batch: str, file: str) -> dict:
         raise NotFound(f"no ticket {file!r}")
     raw = path.read_text()
     parsed, effective, error, check = None, None, None, None
+    module_blocks = []
     try:
         parsed = dor_check.load_ticket(path)
-        effective = proj.effective_ticket(parsed, unit)
+        effective = proj.effective_ticket(parsed, unit, project)
         root = unit.repo_dir(project.workspace) if proj.is_git_repo(project.workspace) else None
-        report = dor_check.check_ticket(effective, root)
+        report = dor_check.check_ticket(effective, root, project, unit)
         check = report.as_dict(effective)
+        for m in modules.for_project(project):
+            blocks = m.console_ticket(project, unit, effective) or []
+            if blocks:
+                module_blocks.append({"module": m.name, "title": m.title, "blocks": blocks})
     except Exception as exc:  # noqa: BLE001
         error = dor_check.describe_error(exc)
     artifact = artifact_summary(project, parsed.get("id")) if parsed and parsed.get("id") else None
@@ -341,7 +350,7 @@ def ticket_detail(name: str, unit_name: str, batch: str, file: str) -> dict:
         "project": project.name, "unit": unit.name, "unit_label": unit.label, "batch": d.name, "file": file,
         "path": str(path), "raw": raw, "ticket": parsed, "effective": effective, "error": error,
         "check": check, "artifact": artifact, "status": status,
-        "unit_defaults": unit.defaults,
+        "unit_defaults": unit.defaults, "module_blocks": module_blocks,
     }
 
 
@@ -413,6 +422,36 @@ def save_config_file(name: str, which: str, raw: str, unit_name: str | None = No
     return project_detail(name)
 
 
+# ----------------------------------------------------------------- modules
+
+def module_of(name: str) -> modules.FactoryModule:
+    config()
+    try:
+        return modules.load(name)
+    except modules.ModuleError as exc:
+        raise NotFound(str(exc)) from exc
+
+
+def module_tabs(project: proj.Project) -> list:
+    """Project tabs offered by installed modules (also to projects that do not use them yet)."""
+    tabs = []
+    for name in modules.installed():
+        try:
+            m = modules.load(name)
+            tab = m.console_tab(project)
+        except Exception:  # noqa: BLE001 - a broken module must not break the project page
+            continue
+        if tab:
+            tabs.append({"module": name, "label": tab.get("label", m.title), "used": name in project.modules})
+    return tabs
+
+
+def module_view(name: str, module_name: str) -> dict:
+    project = load(name)
+    m = module_of(module_name)
+    return {"module": m.name, "title": m.title, "used": m.name in project.modules, **m.console_view(project)}
+
+
 # --------------------------------------------------------------- artifacts
 
 def artifact_summary(project: proj.Project, ticket_id: str) -> dict | None:
@@ -435,6 +474,12 @@ def artifact_summary(project: proj.Project, ticket_id: str) -> dict | None:
             "commands": [{k: c.get(k) for k in ("name", "command", "status", "log")} for c in a.get("commands", [])],
             "criteria": [{k: c.get(k) for k in ("id", "method", "then", "status", "command", "log")}
                          for c in a.get("criteria", [])],
+            "phases": [{"phase": ph.get("phase"), "title": ph.get("title"),
+                        "message": (ph.get("build") or {}).get("message"),
+                        "summary": (ph.get("build") or {}).get("summary"),
+                        "changed": ph.get("changed", []), "problems": ph.get("problems", []),
+                        "checks": ph.get("checks", [])} for ph in a.get("phases", [])],
+            "checks": a.get("checks", []),
         })
     files = sorted(str(p.relative_to(project.dir)) for p in d.rglob("*") if p.is_file())
     return {

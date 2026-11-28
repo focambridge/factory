@@ -13,6 +13,12 @@
     "base_branch": {"type": "string", "minLength": 1, "default": "main"},
     "fixtures": {"type": "string", "minLength": 1, "description": "Prepared changes for the fixture builder: <fixtures>/<ticket-id>/."},
     "platform": {"$ref": "#/$defs/platform", "description": "Default platform for integrations."},
+    "modules": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Optional factory modules this project uses, e.g. [acceptance]. Each is a folder in the factory's modules/. Leave out to use the core factory only.",
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}
+    },
     "stages": {
       "type": "array",
       "minItems": 1,

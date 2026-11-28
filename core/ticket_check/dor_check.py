@@ -16,6 +16,8 @@ the gate also:
   - warns when a ticket touches a contract other units use, and when an
     earlier stage still has unmerged tickets
   - checks affected_paths against the unit's folder in the project repository
+  - runs the checks of any optional modules the project uses (project.yaml
+    `modules:`), which may also allow extra ticket fields (see core/modules.py)
 
 Usage:
     python dor_check.py TICKET.yaml       [--repo PATH] [--config PATH] [--json]
@@ -54,6 +56,7 @@ FACTORY_ROOT = Path(__file__).resolve().parents[2]
 if str(FACTORY_ROOT) not in sys.path:
     sys.path.insert(0, str(FACTORY_ROOT))
 
+from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
 
 DEFAULT_CONFIG = FACTORY_ROOT / "config" / "factory.yaml"
@@ -168,12 +171,25 @@ def apply_config(config: dict, root: Path) -> None:
                      ("unit_schema", UNIT_SCHEMA_PATH)):
         if not p.is_file():
             raise ValueError(f"paths.{label} does not exist: {p}")
-    validator.cache_clear()
+    modules.configure(resolve(root, str(paths.get("modules", "modules"))))
+    _validator.cache_clear()
 
 
-@lru_cache(maxsize=1)
-def validator() -> Draft202012Validator:
-    return Draft202012Validator(json.loads(SCHEMA_PATH.read_text()))
+def validator(project: proj.Project | None = None) -> Draft202012Validator:
+    """The ticket schema, plus the extra fields of the modules the project uses."""
+    names = tuple(project.modules) if project is not None and project.modules else ()
+    return _validator(names)
+
+
+@lru_cache(maxsize=8)
+def _validator(module_names: tuple) -> Draft202012Validator:
+    schema = json.loads(SCHEMA_PATH.read_text())
+    for name in module_names:
+        try:
+            schema["properties"].update(modules.load(name).ticket_properties() or {})
+        except modules.ModuleError:
+            continue  # reported by the project check
+    return Draft202012Validator(schema)
 
 
 def find_context(directory: Path):
@@ -209,10 +225,16 @@ class Report:
         }
 
 
-def check_schema(ticket: dict, report: Report) -> None:
-    for err in sorted(validator().iter_errors(ticket), key=lambda e: list(map(str, e.absolute_path))):
+def check_schema(ticket: dict, report: Report, project: proj.Project | None = None) -> None:
+    for err in sorted(validator(project).iter_errors(ticket), key=lambda e: list(map(str, e.absolute_path))):
         where = "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in err.absolute_path)
-        report.needs_info.append(f"schema: {where}: {err.message}")
+        message = f"schema: {where}: {err.message}"
+        if err.validator == "additionalProperties" and not err.absolute_path:
+            for key in sorted(set(ticket) - set(err.schema.get("properties", {}))):
+                owner = modules.owner_of_property(key)
+                if owner:
+                    message += f" ('{key}' belongs to the {owner} module: add `modules: [{owner}]` to project.yaml)"
+        report.needs_info.append(message)
 
 
 def check_size(ticket: dict, report: Report) -> None:
@@ -345,14 +367,25 @@ def check_repo(ticket: dict, root: Path, report: Report) -> None:
         report.warnings.append(f"{pattern}: not in the repository yet; assuming it will be created")
 
 
-def check_ticket(ticket: dict, repo_root: Path | None) -> Report:
+def check_modules(ticket: dict, project: proj.Project, unit: proj.Unit, report: Report) -> None:
+    for m in modules.for_project(project):
+        found = m.check_ticket(ticket, project, unit)
+        report.needs_info.extend(f"{m.name}: {x}" for x in found.needs_info)
+        report.decompose.extend(f"{m.name}: {x}" for x in found.decompose)
+        report.warnings.extend(f"{m.name}: {x}" for x in found.warnings)
+
+
+def check_ticket(ticket: dict, repo_root: Path | None, project: proj.Project | None = None,
+                 unit: proj.Unit | None = None) -> Report:
     report = Report()
-    check_schema(ticket, report)
+    check_schema(ticket, report, project)
     check_size(ticket, report)
     check_content(ticket, report)
     check_technical(ticket, report)
     if repo_root is not None:
         check_repo(ticket, repo_root, report)
+    if project is not None and unit is not None and project.modules:
+        check_modules(ticket, project, unit, report)
     return report
 
 
@@ -458,11 +491,12 @@ def check_directory(directory: Path, repo: Path | None = None) -> dict:
 
     for path in files:
         try:
-            ticket = proj.effective_ticket(load_ticket(path), unit)
+            ticket = proj.effective_ticket(load_ticket(path), unit, project)
         except (OSError, yaml.YAMLError, ValueError) as exc:
             errors.append(f"{path.name}: cannot be read as a ticket: {describe_error(exc)}")
             continue
-        entries.append({"file": path.name, "ticket": ticket, "report": check_ticket(ticket, unit_root)})
+        entries.append({"file": path.name, "ticket": ticket,
+                        "report": check_ticket(ticket, unit_root, project, unit)})
 
     # Sequence numbers: unique, so the processing order is definite. Gaps are fine.
     by_seq: dict[int, list[str]] = defaultdict(list)
@@ -590,14 +624,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         context = find_context(args.path.parent)
-        ticket = proj.effective_ticket(load_ticket(args.path), context[1] if context else None)
+        project, unit = context if context else (None, None)
+        ticket = proj.effective_ticket(load_ticket(args.path), unit, project)
     except (OSError, yaml.YAMLError, ValueError, proj.ProjectError) as exc:
         print(f"ERROR: {describe_error(exc)}", file=sys.stderr)
         return 3
 
     notes: list[str] = []
     _, unit_root = repo_root_for(context, args.repo, notes)
-    report = check_ticket(ticket, unit_root)
+    report = check_ticket(ticket, unit_root, project, unit)
     report.warnings.extend(notes)
     result = report.as_dict(ticket)
     if args.json:

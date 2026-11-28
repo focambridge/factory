@@ -4,6 +4,11 @@ A draft is a folder shaped like a factory project. Claude writes its files from 
 name and a description (or, for a new batch, from an existing project and a
 description); the gate checks it; the person reviews, edits or asks for a
 revision, then saves it into projects/.
+
+Modes: project (a new project), batch (new tickets for a project), layer (an
+optional module's files added to an existing project). Optional modules can
+add to the prompt, allow extra files, check the draft and hold back tickets
+until a first stage is approved (meta "no_tickets").
 """
 from __future__ import annotations
 
@@ -18,17 +23,15 @@ from pathlib import Path
 import yaml
 
 from . import factory as fx
-from .factory import BadRequest, FACTORY_ROOT, NotFound, dor_check, proj
+from .factory import BadRequest, FACTORY_ROOT, NotFound, dor_check, modules, proj
 
 GUIDE = Path(__file__).with_name("planning_guide.md")
 DRAFT_TIMEOUT = 1200
-PROJECT_FILES = re.compile(
-    r"^(project\.yaml|README\.md|(services|integrations)/[a-z][a-z0-9-]*/unit\.yaml|"
-    r"(services|integrations)/[a-z][a-z0-9-]*/tickets/batch-[0-9]+/[A-Za-z0-9._-]+\.ya?ml|"
-    r"seed/[A-Za-z0-9._/-]+)$")
-BATCH_FILES = re.compile(
-    r"^((services|integrations)/[a-z][a-z0-9-]*/unit\.yaml|"
-    r"(services|integrations)/[a-z][a-z0-9-]*/tickets/batch-[0-9]+/[A-Za-z0-9._-]+\.ya?ml)$")
+UNIT_FILE = r"(services|integrations)/[a-z][a-z0-9-]*/unit\.yaml"
+TICKET_FILE = r"(services|integrations)/[a-z][a-z0-9-]*/tickets/batch-[0-9]+/[A-Za-z0-9._-]+\.ya?ml"
+PROJECT_PARTS = [r"project\.yaml", r"README\.md", UNIT_FILE, TICKET_FILE, r"seed/[A-Za-z0-9._/-]+"]
+PROJECT_FILES = re.compile("^(" + "|".join(PROJECT_PARTS) + ")$")
+BATCH_FILES = re.compile(f"^({UNIT_FILE}|{TICKET_FILE})$")
 SKIP_COPY = {"artifacts", "runs", "fixtures", ".DS_Store"}
 
 
@@ -64,6 +67,32 @@ def default_workspace(name: str) -> str:
         return str(target)
 
 
+# ----------------------------------------------------------------- modules
+
+def draft_modules(meta: dict) -> list:
+    """The modules a draft uses (for a batch: the project's)."""
+    fx.config()
+    out = []
+    for name in meta.get("modules") or []:
+        try:
+            out.append(modules.load(name))
+        except modules.ModuleError:
+            continue
+    return out
+
+
+def patterns_for(meta: dict) -> re.Pattern:
+    """The files Claude may write in this draft."""
+    extra = [x for m in draft_modules(meta) for x in (m.draft_files() or [])]
+    mode = meta.get("mode")
+    if mode == "batch":
+        return BATCH_FILES
+    if mode == "layer":
+        return re.compile("^(" + "|".join([r"project\.yaml", r"README\.md", *extra]) + ")$")
+    parts = [x for x in PROJECT_PARTS if not (meta.get("no_tickets") and x == TICKET_FILE)]
+    return re.compile("^(" + "|".join(parts + extra) + ")$")
+
+
 # ------------------------------------------------------------------ prompt
 
 def _read(path: Path) -> str:
@@ -76,8 +105,10 @@ def _example_ticket() -> str:
 
 
 def build_prompt(mode: str, name: str, description: str, existing: dict | None = None,
-                 current: dict | None = None, gate: dict | None = None, feedback: str = "") -> str:
+                 current: dict | None = None, gate: dict | None = None, feedback: str = "",
+                 meta: dict | None = None, draft_dir: Path | None = None) -> str:
     fx.config()
+    meta = meta or {"mode": mode}
     parts = [
         "You are the planner for a software factory. Do not use any tools. Reply with one JSON object only.",
         "", _read(GUIDE), "",
@@ -87,7 +118,16 @@ def build_prompt(mode: str, name: str, description: str, existing: dict | None =
         "## An example ticket that passes the gate (style only; do not copy its content)",
         "```yaml", _example_ticket(), "```",
     ]
-    if mode == "project":
+    for m in draft_modules(meta):
+        lines = m.draft_prompt(mode, meta, draft_dir) or []
+        if lines:
+            parts += [""] + list(lines)
+    if mode == "layer":
+        parts += ["", "## The existing project"]
+        for path, text in (existing or {}).items():
+            parts += [f"### {path}", "```", text, "```"]
+        parts += ["", "## Notes from the person", description.strip() or "(none)"]
+    elif mode == "project":
         parts += ["", "## The request", f"Project name: {name}",
                   f"Workspace (use exactly): {default_workspace(name)}",
                   "Description from the person:", description.strip()]
@@ -190,20 +230,41 @@ def _write_files(d: Path, files: dict, pattern: re.Pattern) -> list:
         written.append(rel)
     if rejected:
         (d / "rejected-files.txt").write_text("\n".join(rejected) + "\n")
+    elif (d / "rejected-files.txt").is_file():
+        (d / "rejected-files.txt").unlink()  # from an earlier reply
     return sorted(written)
 
 
-def _force_project_identity(d: Path, name: str) -> None:
+def _force_project_identity(d: Path, name: str, module_names: list | None = None) -> None:
     path = d / "project.yaml"
     if not path.is_file():
         path.write_text(f"name: {name}\ndescription: \"\"\nworkspace: {default_workspace(name)}\nbase_branch: main\n")
-        return
     text = path.read_text()
     text = re.sub(r"^name:.*$", f"name: {name}", text, count=1, flags=re.M)
     if re.search(r"^workspace:", text, re.M):
         text = re.sub(r"^workspace:.*$", f"workspace: {default_workspace(name)}", text, count=1, flags=re.M)
     else:
         text += f"workspace: {default_workspace(name)}\n"
+    path.write_text(text)
+    if module_names:
+        add_modules(path, module_names)
+
+
+def add_modules(path: Path, module_names: list) -> None:
+    """Make sure project.yaml lists these modules, keeping its comments."""
+    text = path.read_text()
+    try:
+        current = list((yaml.safe_load(text) or {}).get("modules") or [])
+    except yaml.YAMLError:
+        return
+    wanted = current + [m for m in module_names if m not in current]
+    if wanted == current:
+        return
+    line = f"modules: [{', '.join(wanted)}]"
+    if re.search(r"^modules:.*(\n[ \t]+-.*)*", text, re.M):
+        text = re.sub(r"^modules:.*(\n[ \t]+-.*)*", line, text, count=1, flags=re.M)
+    else:
+        text = text.rstrip("\n") + f"\n{line}\n"
     path.write_text(text)
 
 
@@ -217,7 +278,7 @@ def check_draft(d: Path) -> dict:
         result["project_error"] = str(exc)
         return result
     meta = _meta(d)
-    only = set(meta.get("files", [])) if meta.get("mode") == "batch" else None
+    only = set(meta.get("files", [])) if meta.get("mode") in ("batch", "layer") else None
     for unit in project.units.values():
         for b in unit.batches():
             rel_batch = str(b.relative_to(d))
@@ -230,7 +291,18 @@ def check_draft(d: Path) -> dict:
                 "warnings": [w for w in gate["warnings"] if "not a git repository yet" not in w],
                 "tickets": gate["tickets"],
             })
-    result["ready"] = bool(result["batches"]) and all(b["verdict"] == "READY" for b in result["batches"])
+    batches_ok = all(b["verdict"] == "READY" for b in result["batches"])
+    result["modules"] = {}
+    for m in draft_modules(meta):
+        try:
+            result["modules"][m.name] = m.check_draft(d, project, meta)
+        except Exception as exc:  # noqa: BLE001 - shown to the person
+            result["modules"][m.name] = {"ready": False, "errors": [f"{type(exc).__name__}: {exc}"], "warnings": []}
+    modules_ok = all(r.get("ready") for r in result["modules"].values())
+    if meta.get("no_tickets") or meta.get("mode") == "layer":
+        result["ready"] = batches_ok and modules_ok
+    else:
+        result["ready"] = bool(result["batches"]) and batches_ok and modules_ok
     return result
 
 
@@ -238,8 +310,12 @@ def _files_of(d: Path, meta: dict) -> dict:
     return {rel: fx.read_text(d / rel) for rel in meta.get("files", []) if (d / rel).is_file()}
 
 
-def start_project_draft(name: str, description: str):
+def start_project_draft(name: str, description: str, module_names: list | None = None):
     from . import jobs
+    module_names = list(dict.fromkeys(module_names or []))
+    for m in module_names:
+        if m not in modules.installed():
+            raise BadRequest(f"module {m!r} is not installed")
     if not fx.PROJECT_NAME.match(name or ""):
         raise BadRequest("Project names start with a letter and use letters, digits, _ or - (e.g. D501_Quiz_Builder)")
     if (fx.projects_dir() / name).exists():
@@ -252,11 +328,14 @@ def start_project_draft(name: str, description: str):
         d = drafts_dir() / draft_id
         d.mkdir(parents=True)
         meta = {"id": draft_id, "mode": "project", "name": name, "description": description,
-                "created": time.time(), "status": "drafting", "files": [], "history": []}
+                "created": time.time(), "status": "drafting", "files": [], "history": [],
+                "modules": module_names}
+        for m in draft_modules(meta):
+            m.draft_start(meta)
         _save_meta(d, meta)
-        reply = extract_json(call_claude(build_prompt("project", name, description), job))
-        files = _write_files(d, reply["files"], PROJECT_FILES)
-        _force_project_identity(d, name)
+        reply = extract_json(call_claude(build_prompt("project", name, description, meta=meta, draft_dir=d), job))
+        files = _write_files(d, reply["files"], patterns_for(meta))
+        _force_project_identity(d, name, module_names)
         if "project.yaml" not in files:
             files.append("project.yaml")
         meta.update(status="ready", files=sorted(set(files)), summary=reply.get("summary", ""))
@@ -291,9 +370,10 @@ def start_batch_draft(project_name: str, description: str):
         existing["__next_batch__"] = f"batch-{(max(numbers) if numbers else 0) + 1}"
         meta = {"id": draft_id, "mode": "batch", "name": project.name, "description": description,
                 "created": time.time(), "status": "drafting", "files": [], "history": [],
-                "next_batch": existing["__next_batch__"]}
+                "next_batch": existing["__next_batch__"], "modules": list(project.modules)}
         _save_meta(d, meta)
-        reply = extract_json(call_claude(build_prompt("batch", project.name, description, existing), job))
+        reply = extract_json(call_claude(build_prompt("batch", project.name, description, existing,
+                                                      meta=meta, draft_dir=d), job))
         new_files = {k: v for k, v in reply["files"].items() if k not in existing or k.endswith("unit.yaml")}
         files = _write_files(d, new_files, BATCH_FILES)
         meta.update(status="ready", files=files, summary=reply.get("summary", ""))
@@ -308,39 +388,95 @@ def start_batch_draft(project_name: str, description: str):
                                {"draft_id": draft_id, "name": project.name})
 
 
+def existing_files(d: Path, meta: dict) -> dict | None:
+    """For batch and layer drafts: the project's files that are not part of the draft."""
+    if meta["mode"] not in ("batch", "layer"):
+        return None
+    existing = {}
+    for p in sorted(d.rglob("*")):
+        rel = str(p.relative_to(d))
+        if not p.is_file() or rel in meta["files"] or rel.startswith("seed/") or rel in ("draft.json",
+                                                                                          "rejected-files.txt"):
+            continue
+        if rel in ("project.yaml", "README.md") or rel.endswith(".yaml") or rel.endswith(".yml"):
+            existing[rel] = fx.read_text(p)
+    if meta["mode"] == "batch":
+        existing["__next_batch__"] = meta.get("next_batch", "batch-N")
+    return existing
+
+
+def redraft(d: Path, meta: dict, feedback: str, job, keep: tuple = ()) -> dict:
+    """Ask Claude for the whole draft again with the person's feedback. Files under
+    a `keep` prefix are left exactly as they are, whatever Claude returns."""
+    current = _files_of(d, meta)
+    prompt = build_prompt(meta["mode"], meta["name"], meta["description"], existing_files(d, meta), current,
+                          meta.get("check"), feedback, meta, d)
+    reply = extract_json(call_claude(prompt, job))
+    kept = lambda rel: any(rel == k or rel.startswith(k.rstrip("/") + "/") for k in keep)  # noqa: E731
+    returned = {k: v for k, v in reply["files"].items() if not kept(str(k).strip())}
+    for rel in meta["files"]:
+        if rel not in reply["files"] and rel != "project.yaml" and not kept(rel) and (d / rel).is_file():
+            (d / rel).unlink()
+    files = _write_files(d, returned, patterns_for(meta))
+    files += [rel for rel in meta["files"] if kept(rel) and (d / rel).is_file()]
+    if meta["mode"] == "project":
+        _force_project_identity(d, meta["name"], meta.get("modules"))
+        files.append("project.yaml")
+    elif meta["mode"] == "layer" and (d / "project.yaml").is_file():
+        add_modules(d / "project.yaml", meta.get("modules") or [])
+    meta.update(files=sorted(set(files)), summary=reply.get("summary", meta.get("summary", "")))
+    meta["history"].append({"at": time.time(), "action": "revised", "feedback": feedback})
+    _save_meta(d, meta)
+    meta["check"] = check_draft(d)
+    _save_meta(d, meta)
+    return meta
+
+
 def start_revision(draft_id: str, feedback: str):
     from . import jobs
     d = _draft_dir(draft_id)
     meta = _meta(d)
 
     def work(job):
-        current = _files_of(d, meta)
-        existing = None
-        if meta["mode"] == "batch":
-            existing = {str(p.relative_to(d)): fx.read_text(p) for p in sorted(d.rglob("*.yaml"))
-                        if str(p.relative_to(d)) not in meta["files"] and not str(p.relative_to(d)).startswith("seed/")}
-            existing["__next_batch__"] = meta.get("next_batch", "batch-N")
-        prompt = build_prompt(meta["mode"], meta["name"], meta["description"], existing, current,
-                              meta.get("check"), feedback)
-        reply = extract_json(call_claude(prompt, job))
-        pattern = PROJECT_FILES if meta["mode"] == "project" else BATCH_FILES
-        for rel in meta["files"]:
-            if rel not in reply["files"] and rel != "project.yaml" and (d / rel).is_file():
-                (d / rel).unlink()
-        files = _write_files(d, reply["files"], pattern)
-        if meta["mode"] == "project":
-            _force_project_identity(d, meta["name"])
-            files = sorted(set(files) | {"project.yaml"})
-        meta.update(files=files, summary=reply.get("summary", meta.get("summary", "")))
-        meta["history"].append({"at": time.time(), "action": "revised", "feedback": feedback})
-        _save_meta(d, meta)
-        meta["check"] = check_draft(d)
-        _save_meta(d, meta)
+        redraft(d, meta, feedback, job)
         job.log("Revision ready.")
         return {"draft_id": draft_id}
 
-    return jobs.start_callable("draft", f"Revise draft {meta['name']}", meta["name"] if meta["mode"] == "batch"
+    return jobs.start_callable("draft", f"Revise draft {meta['name']}", meta["name"] if meta["mode"] != "project"
                                else None, work, {"draft_id": draft_id, "name": meta["name"]})
+
+
+def start_layer_draft(project_name: str, module_name: str, notes: str, title: str, first: dict):
+    """A draft that adds a module's files to an existing project (e.g. an acceptance spec).
+    `first` sets extra meta (stage etc.) before Claude is asked."""
+    from . import jobs
+    project = fx.load(project_name)
+    if module_name not in modules.installed():
+        raise BadRequest(f"module {module_name!r} is not installed")
+    draft_id = f"{project.name}-{module_name}-{time.strftime('%Y%m%d-%H%M%S')}"
+
+    def work(job):
+        d = drafts_dir() / draft_id
+        shutil.copytree(project.dir, d, ignore=shutil.ignore_patterns(*SKIP_COPY))
+        meta = {"id": draft_id, "mode": "layer", "name": project.name, "description": notes,
+                "created": time.time(), "status": "drafting", "files": [], "history": [],
+                "modules": sorted(set(project.modules) | {module_name}), "layer": module_name,
+                "may_overwrite": ["project.yaml", "README.md"], **first}
+        _save_meta(d, meta)
+        prompt = build_prompt("layer", project.name, notes, existing_files(d, meta), meta=meta, draft_dir=d)
+        reply = extract_json(call_claude(prompt, job))
+        files = _write_files(d, reply["files"], patterns_for(meta))
+        add_modules(d / "project.yaml", [module_name])
+        files = sorted(set(files) | {"project.yaml"})
+        meta.update(status="ready", files=files, summary=reply.get("summary", ""))
+        meta["history"].append({"at": time.time(), "action": "drafted"})
+        _save_meta(d, meta)
+        meta["check"] = check_draft(d)
+        _save_meta(d, meta)
+        job.log(f"Draft ready: {len(files)} files.")
+        return {"draft_id": draft_id, "navigate": f"/drafts/{draft_id}"}
+
+    return jobs.start_callable("draft", title, project.name, work, {"draft_id": draft_id, "name": project.name})
 
 
 def list_drafts() -> list:
@@ -368,7 +504,15 @@ def draft_detail(draft_id: str) -> dict:
                     entry["error"] = dor_check.describe_error(exc)
             files[rel] = entry
     rejected = fx.read_text(d / "rejected-files.txt").split()
-    return {**meta, "dir": str(d), "files": files, "rejected": rejected}
+    module_blocks = []
+    for m in draft_modules(meta):
+        try:
+            blocks = m.draft_blocks(d, meta) or []
+        except Exception as exc:  # noqa: BLE001 - shown to the person
+            blocks = [{"type": "note", "tone": "bad", "text": f"{m.title}: {type(exc).__name__}: {exc}"}]
+        if blocks:
+            module_blocks.append({"module": m.name, "title": m.title, "blocks": blocks})
+    return {**meta, "dir": str(d), "files": files, "rejected": rejected, "module_blocks": module_blocks}
 
 
 def save_draft_file(draft_id: str, rel: str, raw: str) -> dict:
@@ -383,7 +527,7 @@ def save_draft_file(draft_id: str, rel: str, raw: str) -> dict:
             raise BadRequest(dor_check.describe_error(exc)) from exc
     (d / rel).write_text(raw if raw.endswith("\n") else raw + "\n")
     if meta["mode"] == "project" and rel == "project.yaml":
-        _force_project_identity(d, meta["name"])
+        _force_project_identity(d, meta["name"], meta.get("modules"))
     meta["check"] = check_draft(d)
     meta["history"].append({"at": time.time(), "action": "edited", "file": rel})
     _save_meta(d, meta)
@@ -403,9 +547,10 @@ def save_draft(draft_id: str) -> dict:
         shutil.copytree(d, target, ignore=shutil.ignore_patterns("draft.json", "rejected-files.txt"))
     else:
         target = fx.projects_dir() / meta["name"]
+        may_overwrite = set(meta.get("may_overwrite") or [])
         for rel in meta["files"]:
             dest = fx.safe_child(target, rel)
-            if dest.exists() and not rel.endswith("unit.yaml"):
+            if dest.exists() and not rel.endswith("unit.yaml") and rel not in may_overwrite:
                 raise BadRequest(f"{rel} already exists in the project")
         for rel in meta["files"]:
             dest = fx.safe_child(target, rel)

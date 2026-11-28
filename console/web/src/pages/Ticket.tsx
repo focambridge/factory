@@ -5,6 +5,7 @@ import { useApi } from "../hooks";
 import { TicketView } from "../components/TicketView";
 import { TicketFindings } from "../components/GateReport";
 import { FileViewer } from "../components/FileViewer";
+import { ModuleSections } from "../components/ModuleBlocks";
 import { Chip, Crumbs, ErrorNote, Explain, Loading, money, Note, StatusChip, useToast, VerdictChip } from "../components/ui";
 import { FIELD } from "../explain";
 
@@ -49,6 +50,7 @@ export function TicketPage() {
           <TicketView ticket={t.effective} defaults={t.unit_defaults} />
         </div>
       )}
+      {tab === "read" && <ModuleSections sections={t.module_blocks} readOnly />}
       {tab === "edit" && <Editor t={t} path={path} onSaved={setData} />}
       {tab === "evidence" && <Evidence t={t} project={project} />}
     </div>
@@ -158,6 +160,23 @@ function Evidence({ t, project }: { t: any; project: string }) {
           </div>
           <div className="small muted">{at.message}</div>
           {at.scope?.problems?.length > 0 && <Note tone="bad">{at.scope.problems.join("; ")}</Note>}
+          {at.phases?.length > 0 && (
+            <div className="stack" style={{ marginTop: 8 }}>
+              {at.phases.map((ph: any) => (
+                <div key={ph.phase} className="note tone-muted">
+                  <div className="spread">
+                    <b>{ph.title || ph.phase}</b>
+                    <span className="small muted">{ph.message}</span>
+                  </div>
+                  {ph.changed?.length > 0 && (
+                    <div className="path-list" style={{ marginTop: 4 }}>{ph.changed.map((f: string) => <code key={f}>{f}</code>)}</div>
+                  )}
+                  {ph.problems?.length > 0 && <Note tone="bad">{ph.problems.join("; ")}</Note>}
+                  {ph.checks?.length > 0 && <ChecksTable checks={ph.checks} open={(log) => setFile(`artifacts/${t.ticket.id}/${log}`)} />}
+                </div>
+              ))}
+            </div>
+          )}
           <table style={{ marginTop: 8 }}>
             <tbody>
               {at.commands.map((c: any) => (
@@ -178,6 +197,12 @@ function Evidence({ t, project }: { t: any; project: string }) {
               ))}
             </tbody>
           </table>
+          {at.checks?.length > 0 && (
+            <>
+              <div className="section-label">Checks from the project's modules</div>
+              <ChecksTable checks={at.checks} open={(log) => setFile(`artifacts/${t.ticket.id}/${log}`)} />
+            </>
+          )}
           {at.summary && (
             <Explain title="Claude's own summary of this attempt">
               <div style={{ whiteSpace: "pre-wrap" }}>{at.summary}</div>
@@ -200,5 +225,34 @@ function Evidence({ t, project }: { t: any; project: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+const CHECK_KIND: Record<string, string> = {
+  test: "Test passes",
+  red: "Test fails first",
+  constraint: "Constraint",
+};
+
+/** Checks recorded by modules: [{module, id, kind, status, detail, command, log}]. */
+function ChecksTable({ checks, open }: { checks: any[]; open: (log: string) => void }) {
+  return (
+    <table style={{ marginTop: 6 }}>
+      <tbody>
+        {checks.map((c: any, i: number) => (
+          <tr key={i}>
+            <td style={{ width: 90 }}><b>{c.id}</b></td>
+            <td style={{ width: 140 }} className="small">{CHECK_KIND[c.kind] || c.kind}</td>
+            <td className="small">{c.detail}</td>
+            <td style={{ width: 90 }}>
+              <Chip tone={c.status === "pass" ? "good" : c.status === "manual" ? "warn" : c.status === "skipped" ? "muted" : "bad"}>
+                {c.status === "manual" ? "review" : c.status}
+              </Chip>
+            </td>
+            <td style={{ width: 50 }}>{c.log && <a href="#" onClick={(e) => { e.preventDefault(); open(c.log); }}>log</a>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

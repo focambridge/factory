@@ -1,0 +1,9 @@
+# An optional factory module. The core factory works without it; a project
+# uses it by listing it in project.yaml:  modules: [acceptance]
+name: acceptance
+title: Acceptance criteria and tests
+version: "1.0"
+description: >
+  An extra layer between the description and the tickets: a domain model and
+  glossary (DDD), features and scenarios (BDD), domain rules (unit tests), and
+  architectural and financial constraints, with test-first (TDD) building.

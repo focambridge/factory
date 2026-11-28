@@ -18,6 +18,9 @@ project use the repository root. Ticket paths are relative to the unit folder.
 
 A ticket counts as done once its commit, which carries a
 `Factory-Ticket: <id>` trailer, is merged into the project's base branch.
+
+A project may use optional modules (project.yaml `modules: [name]`), extra
+layers that live in modules/ (see core/modules.py).
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ import fnmatch
 import json
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 import yaml
@@ -167,6 +170,7 @@ class Project:
     stages: list
     units: dict
     source: Path
+    modules: list = field(default_factory=list)   # optional modules the project uses
 
     @property
     def artifacts(self) -> Path:
@@ -258,6 +262,7 @@ def load_project(project_dir: Path, project_schema: Path, unit_schema: Path) -> 
         base_branch=data.get("base_branch", "main"),
         fixtures=resolve(project_dir, data.get("fixtures", "fixtures")),
         platform=platform, stages=data.get("stages") or [], units=units, source=source,
+        modules=list(data.get("modules") or []),
     )
 
 
@@ -334,11 +339,30 @@ def check_project(project: Project) -> tuple:
                 errors.append(f"stages: {name} is in stage {seen[name] + 1} and stage {i + 1}")
             else:
                 seen[name] = i
+
+    if project.modules:
+        from core import modules  # optional layers; imported only for projects that use them
+        errors.extend(f"modules: {e}" for e in modules.problems(project))
+        for m in modules.for_project(project):
+            m_errors, m_warnings = m.check_project(project)
+            errors.extend(f"{m.name}: {e}" for e in m_errors)
+            warnings.extend(f"{m.name}: {w}" for w in m_warnings)
     return errors, warnings
 
 
-def effective_ticket(ticket: dict, unit: Unit | None) -> dict:
-    """The ticket with its unit's technical defaults merged in."""
+def effective_ticket(ticket: dict, unit: Unit | None, project: Project | None = None) -> dict:
+    """The ticket with its unit's technical defaults merged in, then adjusted by the
+    project's modules (if a project is given and it uses any)."""
+    t = _with_defaults(ticket, unit)
+    if project is not None and project.modules and unit is not None and isinstance(t, dict):
+        from core import modules
+        for m in modules.for_project(project):
+            adjusted = m.adjust_ticket(copy.deepcopy(t) if t is ticket else t, project, unit)
+            t = adjusted if isinstance(adjusted, dict) else t
+    return t
+
+
+def _with_defaults(ticket: dict, unit: Unit | None) -> dict:
     if unit is None or not unit.defaults or not isinstance(ticket, dict):
         return ticket
     t = copy.deepcopy(ticket)

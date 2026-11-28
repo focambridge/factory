@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/factory-acceptance-constraints/1.0",
+  "title": "Architectural and financial constraints",
+  "description": "projects/<project>/acceptance/constraints.yaml: rules the app must keep that are not behaviour, each with how it is verified.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "architecture": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "statement", "verification"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^A[0-9]+$"},
+          "statement": {"type": "string", "minLength": 10},
+          "units": {"$ref": "#/$defs/units"},
+          "verification": {"$ref": "#/$defs/verification"}
+        }
+      }
+    },
+    "financial": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "statement", "limit"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^C[0-9]+$"},
+          "kind": {
+            "enum": ["build_budget", "running_cost"],
+            "description": "build_budget: what the factory may spend on Claude to build; enforced by the factory. running_cost: what the finished app may cost to run; verified by a command or reviewed by a person."
+          },
+          "statement": {"type": "string", "minLength": 10},
+          "limit": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["amount", "currency", "period"],
+            "properties": {
+              "amount": {"type": "number", "exclusiveMinimum": 0},
+              "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+              "period": {"enum": ["project", "batch", "month", "day", "request", "user", "other"]}
+            }
+          },
+          "units": {"$ref": "#/$defs/units"},
+          "verification": {"$ref": "#/$defs/verification"}
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "build_budget"}}},
+            "then": {
+              "not": {"required": ["verification"]},
+              "properties": {"limit": {"properties": {"currency": {"const": "USD"}, "period": {"enum": ["project", "batch"]}}}}
+            }
+          },
+          {
+            "if": {"properties": {"kind": {"const": "running_cost"}}},
+            "then": {"required": ["verification"]}
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "units": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+      "description": "The units it applies to. Default: every unit in the acceptance settings."
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method"],
+      "properties": {
+        "method": {
+          "enum": ["command", "review"],
+          "description": "command: run from the unit folder after every ticket once a ticket has established it; exit 0 passes. review: a person checks it at approval pauses."
+        },
+        "command": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"method": {"const": "command"}}}, "then": {"required": ["command"]}}
+      ]
+    }
+  }
+}

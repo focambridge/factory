@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/factory-acceptance-domain/1.0",
+  "title": "Domain model (DDD)",
+  "description": "projects/<project>/acceptance/domain.yaml: the ubiquitous language, the bounded contexts and the rules of the domain. Rules become unit tests.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "glossary": {
+      "type": "array",
+      "description": "The ubiquitous language: every term the features, rules, tickets and code use with a specific meaning.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["term", "meaning"],
+        "properties": {
+          "term": {"type": "string", "minLength": 2},
+          "meaning": {"type": "string", "minLength": 10, "description": "What the term means in this project, precisely."},
+          "not": {"type": "string", "minLength": 5, "description": "What it must not be confused with, e.g. a similar term with a different meaning."},
+          "aliases": {"type": "array", "items": {"type": "string", "minLength": 2}},
+          "context": {"$ref": "#/$defs/name", "description": "The bounded context it belongs to, when the term is used differently elsewhere."}
+        }
+      }
+    },
+    "contexts": {
+      "type": "array",
+      "description": "Bounded contexts: parts of the domain with their own model and language. Each is built in one unit.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "unit", "responsibility"],
+        "properties": {
+          "name": {"$ref": "#/$defs/name"},
+          "unit": {"$ref": "#/$defs/name", "description": "The unit (service) that implements this context."},
+          "responsibility": {"type": "string", "minLength": 10},
+          "model": {
+            "type": "array",
+            "description": "The main domain objects. Code uses these names.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "kind", "description"],
+              "properties": {
+                "name": {"type": "string", "minLength": 2},
+                "kind": {"enum": ["entity", "value_object", "aggregate", "domain_event", "domain_service", "policy"]},
+                "description": {"type": "string", "minLength": 10}
+              }
+            }
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "description": "Domain rules (invariants and calculations), each with worked examples. Each rule is proven by unit tests named with its id.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "context", "statement", "examples"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^R[0-9]+$"},
+          "context": {"$ref": "#/$defs/name"},
+          "statement": {"type": "string", "minLength": 10, "description": "The rule, in the glossary's terms."},
+          "examples": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["given", "then"],
+              "properties": {
+                "given": {"type": "string", "minLength": 3},
+                "then": {"type": "string", "minLength": 3, "description": "The concrete expected result."}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}
+  }
+}

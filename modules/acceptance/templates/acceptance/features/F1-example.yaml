@@ -1,0 +1,26 @@
+# A feature (BDD): one use case as a user story, with scenarios. The factory
+# writes it into the repository as Gherkin (features/F1-....feature). Each
+# scenario is proven by tests named with its id, e.g. test_F1_S1_... or "F1-S1 ...".
+
+id: F1
+title: TODO the use case, e.g. Generate a quiz from a word list
+unit: app                # the unit whose tests prove it
+context: main            # the bounded context (optional)
+story:
+  as_a: TODO who
+  i_want: TODO what
+  so_that: TODO why
+# background: ["TODO a given shared by every scenario"]
+scenarios:
+  - id: F1-S1
+    title: TODO the case, e.g. A quiz has one question per word
+    given: ["TODO the starting state, with concrete values"]
+    when: ["TODO the action"]
+    then: ["TODO the observable result, with concrete values"]
+  # A Scenario Outline: <placeholders> in the steps, one row per example.
+  # - id: F1-S2
+  #   title: ...
+  #   given: ["a list of <count> words"]
+  #   when: ["I make a quiz"]
+  #   then: ["it has <count> questions"]
+  #   examples: [{count: 1}, {count: 10}]

@@ -133,6 +133,31 @@ export function GuidePage() {
       </div>
 
       <div className="card">
+        <h2>Optional modules</h2>
+        <p>
+          Modules are extra layers that can be added to the factory. Each lives in its own folder in{" "}
+          <code>modules/</code>, and a project uses one by listing it in its <code>project.yaml</code>{" "}
+          (<code>modules: [name]</code>). Projects that do not list a module work exactly as before.
+        </p>
+        {(c?.modules || []).length === 0 ? (
+          <p className="muted">No modules are installed.</p>
+        ) : (
+          <ul className="clean">
+            {(c?.modules || []).map((m: any) => (
+              <li key={m.name}>
+                <b>{m.title}</b> (<code>{m.name}</code>{m.version ? `, ${m.version}` : ""}): {m.error || m.description}
+              </li>
+            ))}
+          </ul>
+        )}
+        {(guide?.modules || []).map((m: any) => (
+          <Explain key={m.module} title={`${m.title}: how it works`}>
+            <Markdown text={m.text} />
+          </Explain>
+        ))}
+      </div>
+
+      <div className="card">
         <h2>Ticket status</h2>
         <ul className="clean">
           {Object.values(STATUS).map((s) => (

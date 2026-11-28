@@ -6,6 +6,9 @@ base_branch: main
 fixtures: fixtures                   # only used by --builder fixture; can stay as is
 platform: none                       # default for integrations: none | docker | docker-compose | kubernetes | other
 
+# Optional modules: extra layers from the factory's modules/ folder.
+# modules: [acceptance]              # acceptance spec + test-first building (modules/acceptance/README.md)
+
 # Optional build order. Units in a stage expect earlier stages to be merged.
 # Leave it out for a single unit or when order does not matter.
 # stages:

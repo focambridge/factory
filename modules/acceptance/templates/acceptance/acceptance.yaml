@@ -1,0 +1,32 @@
+# Acceptance spec settings (acceptance module, schema 1.0).
+# Copy this folder into a project as projects/<project>/acceptance/, add
+# `modules: [acceptance]` to its project.yaml, and replace every TODO.
+# The gate refuses a spec that still contains TODO, and builds nothing until
+# status is approved.
+
+schema_version: "1.0"
+status: draft            # draft | approved  (approve once you have read it all)
+# approved: {by: "", date: 2026-01-01}
+
+summary: >
+  TODO: in a paragraph, what the finished app does and for whom, in the
+  glossary's terms.
+
+# How strictly tickets are built test-first:
+#   strict     the builder first writes only the tests, which must fail; they are
+#              then frozen while it writes the code (two builder calls per attempt)
+#   red_check  one build; the new tests must fail against the old code and pass
+#              against the new code
+#   off        the linked tests must pass, nothing more
+tdd: strict
+
+# How each unit that has features or rules runs its tests. The command runs from
+# the unit folder and must write a JUnit XML report to {report}; the factory finds
+# each scenario's and rule's tests by the id in their names.
+units:
+  app:                                   # TODO: the unit's name (services/<name>)
+    test_command: ".venv/bin/python -m pytest -q --junitxml={report}"
+    # React / Vite:  "npx vitest run --reporter=default --reporter=junit --outputFile.junit={report}"
+    # Cucumber.js:   "npx cucumber-js --format junit:{report}"
+    test_paths: ["tests/"]               # where tests live; e.g. ["src/**/*.test.ts", "src/**/*.test.tsx"]
+    features_dir: features               # the factory writes the .feature files here

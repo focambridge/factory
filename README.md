@@ -36,6 +36,27 @@ next to the factory folder (for example `../My_Project`). The factory folder
 keeps the tickets, settings, run records and the evidence for every ticket.
 The console's **How the factory works** page explains everything in detail.
 
+## Optional modules
+
+The factory works from a description and tickets alone. **Modules** are extra
+layers you can add on top, each a self-contained folder in `modules/`. A project
+uses one by listing it in its `project.yaml`:
+
+```
+modules: [acceptance]
+```
+
+Projects that do not list a module never see it. Delete a module's folder and
+the factory still runs; a project that still lists it is refused with a clear
+message. The console shows each module's screens (as a project tab, on tickets
+and drafts) without any change to the web app.
+
+| Module | What it adds |
+| --- | --- |
+| `acceptance` | An **acceptance spec** between the description and the tickets: a glossary and domain model (DDD), features with Given/When/Then scenarios (BDD), domain rules proven by unit tests, and architectural and financial constraints. Tickets link to it and are built **test-first** (TDD). See `modules/acceptance/README.md`. |
+
+To write a module, see the hooks in `core/modules.py`.
+
 ## Factory console
 
 The web interface for everything below: projects, tickets, drafting new projects
@@ -100,6 +121,8 @@ templates/project/      a project to copy for new projects
 core/project.py         project model shared by the gate and the runner
 core/ticket_check/      Definition-of-Ready gate (dor_check.py)
 core/runner/            batch runner (run_batch.py) and builders
+core/modules.py         loads optional modules and defines their hooks
+modules/                optional modules, e.g. acceptance/
 work/                   run worktrees and demo workspaces (git-ignored)
 ```
 
@@ -175,4 +198,10 @@ choose the **fixture** builder and **Build this batch**.
 - `noop`: changes nothing.
 
 Whatever the builder, the runner verifies the result itself: scope, commands and
-every acceptance criterion.
+every acceptance criterion, plus any checks the project's modules add.
+
+## Tests
+
+```
+.venv/bin/python -m pytest -q console/tests modules/acceptance/tests
+```

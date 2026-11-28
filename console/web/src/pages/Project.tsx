@@ -5,6 +5,7 @@ import { useApi } from "../hooks";
 import { KIND } from "../explain";
 import { JobPanel } from "../components/JobPanel";
 import { FileViewer } from "../components/FileViewer";
+import { ModuleTab } from "../components/ModuleBlocks";
 import {
   Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, money, Note, PathRow, RunChip, StatusChip, useToast, when,
 } from "../components/ui";
@@ -38,12 +39,13 @@ export function ProjectPage() {
       </div>
       {!p.workspace_ready && <SetupCard p={p} onDone={reload} />}
       <nav className="tabs">
-        {TABS.map(([t, label]) => (
+        {[...TABS.slice(0, 2), ...(p.module_tabs || []).map((m: any) => [`m-${m.module}`, m.label]), ...TABS.slice(2)].map(([t, label]) => (
           <NavLink key={t} to={t ? `${base}/${t}` : base} end className={() => (tab === t ? "active" : "")}>
             {label}
           </NavLink>
         ))}
       </nav>
+      {tab.startsWith("m-") && <ModuleTab project={p.name} module={tab.slice(2)} />}
       {tab === "" && <Overview p={p} />}
       {tab === "tickets" && <Tickets p={p} reload={reload} />}
       {tab === "runs" && <Runs p={p} />}

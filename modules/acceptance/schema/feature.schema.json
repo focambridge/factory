@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/factory-acceptance-feature/1.0",
+  "title": "Feature (BDD)",
+  "description": "projects/<project>/acceptance/features/<id>-<name>.yaml: one use case as a user story with scenarios. Each scenario is proven by tests named with its id, and is written to the repository as Gherkin.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "title", "unit", "story", "scenarios"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^F[0-9]+$"},
+    "title": {"type": "string", "minLength": 5, "maxLength": 100},
+    "unit": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "The unit whose tests prove this feature."},
+    "context": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "The bounded context, from domain.yaml."},
+    "story": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["as_a", "i_want", "so_that"],
+      "properties": {
+        "as_a": {"type": "string", "minLength": 3},
+        "i_want": {"type": "string", "minLength": 5},
+        "so_that": {"type": "string", "minLength": 5}
+      }
+    },
+    "background": {"$ref": "#/$defs/steps", "description": "Given steps shared by every scenario."},
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "given", "when", "then"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^F[0-9]+-S[0-9]+$", "description": "The feature id, then -S and a number: F1-S1."},
+          "title": {"type": "string", "minLength": 5, "maxLength": 120},
+          "given": {"$ref": "#/$defs/steps"},
+          "when": {"$ref": "#/$defs/steps"},
+          "then": {"$ref": "#/$defs/steps", "description": "Observable results with concrete values."},
+          "examples": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Makes it a Scenario Outline: each row fills the <placeholders> in the steps.",
+            "items": {"type": "object", "minProperties": 1, "additionalProperties": {"type": ["string", "number", "boolean"]}}
+          },
+          "notes": {"type": "string"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "steps": {
+      "anyOf": [
+        {"type": "string", "minLength": 3},
+        {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 3}}
+      ]
+    }
+  }
+}

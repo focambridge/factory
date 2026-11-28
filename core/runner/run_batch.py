@@ -28,6 +28,11 @@ Workflow for one batch:
   5. A ticket with risk.human_approval_required pauses the batch after its
      commit. Review it, then resume with --approve.
 
+Optional modules the project uses (project.yaml `modules:`) can add to this:
+files committed when the run starts, phases within an attempt (for example
+tests first, then code), extra checks after the commands, and spend limits.
+See core/modules.py.
+
 The factory never merges. A ticket counts as done for other batches once you
 merge its commit into the base branch.
 
@@ -56,6 +61,7 @@ FACTORY_ROOT = Path(__file__).resolve().parents[2]
 if str(FACTORY_ROOT) not in sys.path:
     sys.path.insert(0, str(FACTORY_ROOT))
 
+from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
 from core.runner.builders import BUILDERS, BuildContext, BuilderError, make_builder  # noqa: E402
 from core.ticket_check import dor_check  # noqa: E402
@@ -225,6 +231,40 @@ def check_scope(ticket: dict, unit: proj.Unit, worktree: Path) -> dict:
     return {"status": "fail" if problems else "pass", "changed": changed, "problems": problems}
 
 
+def staged_changes(worktree: Path, since_tree: str) -> list:
+    """Repository paths whose staged content differs from a tree (call check_scope first)."""
+    out = git(worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", since_tree, strip=False)
+    return sorted(p for p in out.split("\0") if p)
+
+
+def check_phase(phase: modules.Phase, unit: proj.Unit, changed_now: list, earlier: set) -> list:
+    """Problems with what one phase changed: its own path limits, and frozen earlier files."""
+    problems = [] if changed_now else [f"phase {phase.name}: the builder changed no files"]
+    for p in changed_now:
+        rel = unit.from_repo(p)
+        if rel is None:
+            continue  # check_scope reports it
+        if phase.only_paths is not None and not any(proj.path_matches(rel, a) for a in phase.only_paths):
+            problems.append(f"phase {phase.name}: {p} is not allowed in this phase "
+                            f"(only {', '.join(phase.only_paths)})")
+        if phase.frozen and p in earlier:
+            problems.append(f"phase {phase.name}: {p} was written in an earlier phase and is frozen")
+    return problems
+
+
+def restore_index(worktree: Path, tree: str, parent: str) -> None:
+    """Make the index and tracked files exactly `tree` again, after module checks that
+    swap files around. Files the builder deleted are deleted again."""
+    git(worktree, "read-tree", tree)
+    git(worktree, "checkout-index", "-f", "-a")
+    deleted = git(worktree, "diff", "--name-only", "--no-renames", "--diff-filter=D", "-z", parent, tree,
+                  strip=False)
+    for rel in (p for p in deleted.split("\0") if p):
+        target = worktree / rel
+        if target.is_file() or target.is_symlink():
+            target.unlink()
+
+
 def criterion_command(criterion: dict, settings: Settings) -> str | None:
     verification = criterion.get("verification") or {}
     method = verification.get("method")
@@ -261,22 +301,25 @@ def check_criteria(ticket: dict, cwd: Path, settings: Settings, log_dir: Path,
     return results
 
 
-def failure_feedback(outcome, scope: dict, commands: list, criteria: list, log_root: Path) -> list:
-    """Plain-language reasons the attempt failed, for the builder's next attempt."""
-    if not outcome.ok:
-        return [f"build failed: {outcome.message}"]
-    notes = list(scope["problems"])
+def failure_feedback(problems: list, items: list, log_root: Path) -> list:
+    """Plain-language reasons the attempt failed, for the builder's next attempt.
+
+    problems: sentences (build failure, scope); items: commands, criteria and
+    module checks, of which the failing ones are explained with a log tail.
+    """
+    notes = list(problems)
     seen = set()
-    for item in commands + criteria:
-        if item["status"] in PASSING_CRITERIA:
+    for item in items:
+        if item["status"] in PASSING_CRITERIA or item["status"] in modules.PASSING:
             continue
-        label = f"{item.get('name') or item.get('id')}: {item['status']}"
+        name = f"{item['kind']} {item['id']}" if item.get("kind") else (item.get("name") or item.get("id"))
+        label = f"{name}: {item['status']}"
         if item.get("command"):
             label += f" ({item['command']})"
         if item.get("detail"):
             label += f": {item['detail']}"
         log = item.get("log")
-        if log and log not in seen:
+        if log and log not in seen and (log_root / log).is_file():
             seen.add(log)
             label += "\n" + tail((log_root / log).read_text())
         notes.append(label)
@@ -323,15 +366,141 @@ def commit_ticket(worktree: Path, ticket: dict, unit: proj.Unit, run_id: str, se
     return git(worktree, "rev-parse", "HEAD")
 
 
+def run_context(state: dict, batch_dir: Path, project: proj.Project, unit: proj.Unit,
+                settings: Settings) -> modules.RunContext:
+    worktree = Path(state["worktree"])
+
+    def commit(message: str) -> str:
+        git(worktree, "-c", f"user.name={settings.commit_name}", "-c", f"user.email={settings.commit_email}",
+            "commit", "-q", "-m", message)
+        return git(worktree, "rev-parse", "HEAD")
+
+    return modules.RunContext(project=project, unit=unit, batch_dir=batch_dir, worktree=worktree, state=state,
+                              settings=settings, git=lambda *args: git(worktree, *args), commit=commit)
+
+
+def ticket_phases(mods: list, ticket: dict, run: modules.RunContext) -> list:
+    """The phases one module asks for, or [] for a single ordinary build."""
+    found = [(m.name, m.phases(ticket, run) or []) for m in mods]
+    found = [(name, phases) for name, phases in found if phases]
+    if len(found) > 1:
+        raise RunnerError(f"{ticket.get('id')}: modules {', '.join(n for n, _ in found)} all split the "
+                          f"attempt into phases; only one module may")
+    return found[0][1] if found else []
+
+
+def spend_stop(limits: list, state: dict, entry: dict, report: dict) -> str | None:
+    """Why no further attempt may start, if a module's spend limit is reached."""
+    run_spent = sum(float(t.get("cost_usd") or 0) for t in state["tickets"] if t is not entry)
+    run_spent += float(report["cost_usd"])
+    for limit in limits:
+        total = limit.spent_usd + run_spent
+        if total >= limit.limit_usd:
+            return f"{limit.label}: ${total:.2f} spent of ${limit.limit_usd:.2f}"
+    return None
+
+
+def build_record(outcome) -> dict:
+    return {"ok": outcome.ok, "message": outcome.message, **outcome.details}
+
+
+def run_attempt(n: int, ticket: dict, path: Path, project: proj.Project, unit: proj.Unit, run: modules.RunContext,
+                parent: str, art: Path, log_dir: Path, settings: Settings, builder, mods: list, phases: list,
+                feedback: list, commands_spec: dict) -> dict:
+    """One attempt: the builder (once, or once per phase), then every check.
+
+    Returns build, scope, phases, commands, criteria, checks, phase_checks
+    (failing checks of a phase, also recorded in that phase), problems,
+    nothing_changed and cost_usd. The worktree's index holds the builder's
+    changes afterwards (check_scope staged them).
+    """
+    worktree, unit_dir = run.worktree, unit.repo_dir(run.worktree)
+    result = {"build": None, "scope": {"status": "skipped", "changed": [], "problems": []}, "phases": [],
+              "commands": [], "criteria": [], "checks": [], "phase_checks": [], "problems": [],
+              "nothing_changed": False, "cost_usd": 0.0}
+    steps = phases or [None]
+    before = git(worktree, "rev-parse", "HEAD^{tree}")
+    earlier: set = set()
+
+    def runner_for(logs: Path):
+        def run_one(name: str, command: str) -> dict:
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name)
+            return run_command(name, command, unit_dir, logs / f"{safe}.log", art, settings, {})
+        return run_one
+
+    for i, phase in enumerate(steps):
+        logs = log_dir / f"phase-{phase.name}" if phase else log_dir
+        logs.mkdir(parents=True, exist_ok=True)
+        ctx = BuildContext(
+            ticket=ticket, ticket_path=path, worktree=worktree, unit_dir=unit_dir, project_dir=project.dir,
+            fixtures_dir=project.fixtures, attempt=n, log_dir=logs, feedback=feedback, unit=unit, project=project,
+            commands={k: str(v) for k, v in commands_spec.items()},
+            phase=phase, phase_number=i + 1, phase_count=len(steps), frozen_files=sorted(earlier))
+        ctx.prompt_sections = [line for m in mods for line in (m.prompt(ctx) or [])]
+        outcome = builder.build(ctx)
+        cost = outcome.details.get("cost_usd")
+        if isinstance(cost, (int, float)):
+            result["cost_usd"] = round(result["cost_usd"] + cost, 4)
+        result["build"] = build_record(outcome)
+        record = {"phase": phase.name, "title": phase.title, "build": build_record(outcome),
+                  "problems": [], "checks": []} if phase else None
+        if record:
+            result["phases"].append(record)
+        if not outcome.ok:
+            result["problems"].append(f"build failed{f' in phase {phase.name}' if phase else ''}: {outcome.message}")
+            return result
+        scope = check_scope(ticket, unit, worktree)
+        result["scope"] = scope
+        problems = [x for x in scope["problems"] if not (phase and x == "the builder changed no files")]
+        changed_now = staged_changes(worktree, before)
+        if phase:
+            problems += check_phase(phase, unit, changed_now, earlier)
+            record["problems"] = problems
+            record["changed"] = changed_now
+        if problems:
+            result["problems"] += problems
+            result["nothing_changed"] = not changed_now
+            return result
+        if phase and phase.check:
+            checks = phase.check(modules.CheckContext(
+                ticket=ticket, project=project, unit=unit, run=run, worktree=worktree, unit_dir=unit_dir,
+                parent=parent, changed=scope["changed"], phase_changed=changed_now, phase=phase, attempt=n,
+                log_dir=logs, art_dir=art, run_command=runner_for(logs))) or []
+            record["checks"] = checks
+            if any(c["status"] not in modules.PASSING for c in checks):
+                result["phase_checks"] += checks
+                return result
+        earlier |= set(changed_now)
+        before = git(worktree, "write-tree")
+
+    cache: dict = {}
+    result["commands"] = [run_command(name, str(cmd), unit_dir, log_dir / f"{name}.log", art, settings, cache)
+                          for name, cmd in commands_spec.items()]
+    result["criteria"] = check_criteria(ticket, unit_dir, settings, log_dir, art, cache, result["commands"])
+    if mods:
+        staged = git(worktree, "write-tree")
+        ctx = modules.CheckContext(
+            ticket=ticket, project=project, unit=unit, run=run, worktree=worktree, unit_dir=unit_dir,
+            parent=parent, changed=result["scope"]["changed"], phase_changed=[], phase=None, attempt=n,
+            log_dir=log_dir, art_dir=art, run_command=runner_for(log_dir / "checks"))
+        try:
+            for m in mods:
+                result["checks"] += m.verify(ctx) or []
+        finally:
+            restore_index(worktree, staged, parent)
+    return result
+
+
 def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Project, unit: proj.Unit,
-                   settings: Settings, builder) -> str:
+                   settings: Settings, builder, mods: list | None = None) -> str:
+    mods = mods or []
     path = batch_dir / entry["file"]
     if not path.is_file() or sha256(path) != entry["sha256"]:
         raise RunnerError(f"{entry['file']} has changed since validation: start a new run")
     original = dor_check.load_ticket(path)
-    ticket = proj.effective_ticket(original, unit)
+    ticket = proj.effective_ticket(original, unit, project)
     worktree = Path(state["worktree"])
-    unit_dir = unit.repo_dir(worktree)
+    run = run_context(state, batch_dir, project, unit, settings)
     art = fresh_artifact_dir(project.artifacts, entry["id"])
     shutil.copy2(path, art / "ticket.yaml")
     if ticket != original:
@@ -339,6 +508,8 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
             "# The ticket as run: unit defaults merged in.\n" + yaml.safe_dump(ticket, sort_keys=False))
     parent = git(worktree, "rev-parse", "HEAD")
     commands_spec = (ticket.get("technical") or {}).get("commands") or {}
+    phases = ticket_phases(mods, ticket, run)
+    limits = [limit for m in mods for limit in (m.spend_limits(run) or [])]
     report = {
         "ticket": entry["id"], "title": ticket.get("title"), "unit": unit.label, "sequence": entry["sequence"],
         "run_id": state["run_id"], "branch": state["branch"], "parent_commit": parent,
@@ -346,37 +517,36 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
         "changed_files": [], "not_committed": [],
         "started": now(), "finished": None, "attempts": [],
     }
+    if phases:
+        report["phases"] = [{"name": p.name, "title": p.title} for p in phases]
     print(f"\n{entry['id']} (sequence {entry['sequence']}): {ticket.get('title')}")
+    if phases:
+        print("  phases: " + ", ".join(p.name for p in phases))
     feedback: list = []
     status = "failed"
     for n in range(1, settings.max_attempts + 1):
+        stop = spend_stop(limits, state, entry, report)
+        if stop:
+            report["stopped"] = stop
+            print(f"  stopping: {stop}")
+            break
         reset_worktree(worktree)
         log_dir = art / "logs" / f"attempt-{n}"
         log_dir.mkdir(parents=True, exist_ok=True)
         attempt = {"attempt": n, "started": now()}
-        outcome = builder.build(BuildContext(
-            ticket=ticket, ticket_path=path, worktree=worktree, unit_dir=unit_dir, project_dir=project.dir,
-            fixtures_dir=project.fixtures, attempt=n, log_dir=log_dir, feedback=feedback,
-            unit=unit, project=project, commands={k: str(v) for k, v in commands_spec.items()}))
-        scope = {"status": "skipped", "changed": [], "problems": []}
-        commands: list = []
-        criteria: list = []
-        if outcome.ok:
-            scope = check_scope(ticket, unit, worktree)
-            if scope["status"] == "pass":
-                cache: dict = {}
-                commands = [run_command(name, str(cmd), unit_dir, log_dir / f"{name}.log", art, settings, cache)
-                            for name, cmd in commands_spec.items()]
-                criteria = check_criteria(ticket, unit_dir, settings, log_dir, art, cache, commands)
-        passed = (outcome.ok and scope["status"] == "pass"
-                  and all(c["status"] == "pass" for c in commands)
-                  and all(c["status"] in PASSING_CRITERIA for c in criteria))
-        cost = outcome.details.get("cost_usd")
-        if isinstance(cost, (int, float)):
-            report["cost_usd"] = round(report["cost_usd"] + cost, 4)
-        attempt.update(build={"ok": outcome.ok, "message": outcome.message, **outcome.details}, scope=scope,
-                       commands=commands, criteria=criteria, result="pass" if passed else "fail",
-                       finished=now())
+        r = run_attempt(n, ticket, path, project, unit, run, parent, art, log_dir, settings, builder, mods, phases,
+                        feedback, commands_spec)
+        report["cost_usd"] = round(report["cost_usd"] + r["cost_usd"], 4)
+        passed = (not r["problems"] and r["build"] is not None and r["build"]["ok"]
+                  and all(c["status"] == "pass" for c in r["commands"])
+                  and all(c["status"] in PASSING_CRITERIA for c in r["criteria"])
+                  and all(c["status"] in modules.PASSING for c in r["checks"] + r["phase_checks"]))
+        attempt.update(build=r["build"], scope=r["scope"], commands=r["commands"], criteria=r["criteria"],
+                       result="pass" if passed else "fail", finished=now())
+        if r["phases"]:
+            attempt["phases"] = r["phases"]
+        if r["checks"]:
+            attempt["checks"] = r["checks"]
         report["attempts"].append(attempt)
         entry["attempts"] = n
         if passed:
@@ -385,12 +555,13 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
             entry["commit"] = commit
             status = "awaiting_approval" if entry["approval_required"] else "done"
             leftovers = [line[3:] for line in git(worktree, "status", "--porcelain", "-uall").splitlines()]
-            report.update(commit=commit, changed_files=scope["changed"], not_committed=leftovers)
-            print(f"  attempt {n}: pass, committed {commit[:8]} ({outcome.message})")
+            report.update(commit=commit, changed_files=r["scope"]["changed"], not_committed=leftovers)
+            print(f"  attempt {n}: pass, committed {commit[:8]} ({r['build']['message']})")
             break
-        feedback = failure_feedback(outcome, scope, commands, criteria, art)
+        feedback = failure_feedback(r["problems"], r["phase_checks"] + r["commands"] + r["criteria"] + r["checks"],
+                                    art)
         print(f"  attempt {n}: fail: {feedback[0].splitlines()[0] if feedback else 'unknown'}")
-        if outcome.ok and scope["problems"] == ["the builder changed no files"]:
+        if r["nothing_changed"]:
             # A builder that changes nothing is saying the ticket cannot be done as written.
             # Retrying costs money and gets the same answer: stop and hand it back.
             report["stopped"] = "the builder changed no files: the ticket probably needs changing"
@@ -403,7 +574,8 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
             break
     if status == "failed":
         reset_worktree(worktree)
-        summary = str((report["attempts"][-1].get("build") or {}).get("summary") or "").strip()
+        last = report["attempts"][-1] if report["attempts"] else {}
+        summary = str((last.get("build") or {}).get("summary") or "").strip()
         if summary:
             short = summary if len(summary) <= 1200 else summary[:1200] + " ..."
             print("\n  The builder's explanation (last attempt):")
@@ -432,7 +604,9 @@ def save_state(project: proj.Project, state: dict) -> None:
     write_json(project.runs / f"{state['run_id']}.json", state)
 
 
-def start_run(batch_dir: Path, project: proj.Project, unit: proj.Unit, settings: Settings, builder) -> dict | None:
+def start_run(batch_dir: Path, project: proj.Project, unit: proj.Unit, settings: Settings, builder,
+              mods: list | None = None) -> dict | None:
+    mods = mods or []
     if not proj.is_git_repo(project.workspace):
         raise RunnerError(f"workspace {project.workspace} is not the top of a git repository")
     base_commit = git(project.workspace, "rev-parse", "--verify", f"{project.base_branch}^{{commit}}")
@@ -481,6 +655,14 @@ def start_run(batch_dir: Path, project: proj.Project, unit: proj.Unit, settings:
         "warnings": [], "tickets": tickets,
     }
     save_state(project, state)
+    if mods:
+        state["modules"] = {}
+        run = run_context(state, batch_dir, project, unit, settings)
+        for m in mods:
+            state["modules"][m.name] = m.start_run(run) or {}
+        # Modules may commit files (e.g. a spec) before the first ticket.
+        state["start_commit"] = git(worktree, "rev-parse", "HEAD")
+        save_state(project, state)
     skipped = [t["id"] for t in tickets if t["status"] == "merged"]
     if skipped:
         print(f"\nAlready merged into {project.base_branch}, skipped: {', '.join(skipped)}")
@@ -488,7 +670,8 @@ def start_run(batch_dir: Path, project: proj.Project, unit: proj.Unit, settings:
     return state
 
 
-def resume_run(run_id: str, batch_dir: Path, project: proj.Project, unit: proj.Unit) -> dict:
+def resume_run(run_id: str, batch_dir: Path, project: proj.Project, unit: proj.Unit,
+               settings: Settings | None = None, mods: list | None = None) -> dict:
     path = project.runs / f"{run_id}.json"
     if not path.is_file():
         raise RunnerError(f"run record {path} not found")
@@ -505,10 +688,17 @@ def resume_run(run_id: str, batch_dir: Path, project: proj.Project, unit: proj.U
     worktree = Path(state["worktree"])
     if not worktree.is_dir():
         raise RunnerError(f"worktree {worktree} no longer exists: start a new run")
-    checkpoint = next((t["commit"] for t in reversed(state["tickets"]) if t["commit"]), state["base_commit"])
+    start = state.get("start_commit") or state["base_commit"]
+    checkpoint = next((t["commit"] for t in reversed(state["tickets"]) if t["commit"]), start)
     head = git(worktree, "rev-parse", "HEAD")
     if head != checkpoint:
         raise RunnerError(f"worktree HEAD {head[:8]} is not the last checkpoint {checkpoint[:8]}: start a new run")
+    if mods and settings is not None:
+        run = run_context(state, batch_dir, project, unit, settings)
+        for m in mods:
+            reason = m.check_resume(run)
+            if reason:
+                raise RunnerError(f"{m.name}: {reason}: start a new run")
     print(f"Resuming run {run_id}")
     return state
 
@@ -543,7 +733,7 @@ def pause(state: dict, project: proj.Project, entry: dict) -> int:
 
 
 def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: proj.Unit,
-                  settings: Settings, builder, approvals: set) -> int:
+                  settings: Settings, builder, approvals: set, mods: list | None = None) -> int:
     state["status"] = "running"
     try:
         for entry in state["tickets"]:
@@ -556,7 +746,7 @@ def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: pro
                 save_state(project, state)
                 print(f"{entry['id']}: approved")
                 continue
-            entry["status"] = process_ticket(state, entry, batch_dir, project, unit, settings, builder)
+            entry["status"] = process_ticket(state, entry, batch_dir, project, unit, settings, builder, mods)
             save_state(project, state)
             if entry["status"] == "failed":
                 state.update(status="failed", finished=now())
@@ -604,6 +794,12 @@ def run(args) -> int:
         raise RunnerError(f"{batch_dir} is not inside a project: expected "
                           f"projects/<project>/<services|integrations>/<unit>/tickets/<batch>")
     project, unit = context
+    problems = modules.problems(project)
+    if problems:
+        raise RunnerError("; ".join(problems))
+    mods = modules.for_project(project)
+    if mods:
+        print("Modules: " + ", ".join(f"{m.name} ({m.title})" for m in mods))
     options = dict(config.get("builder") or {})
     if args.auth:
         options["auth"] = args.auth
@@ -614,13 +810,16 @@ def run(args) -> int:
         raise RunnerError(str(exc)) from exc
     print(f"Builder: {builder.describe()}")
 
-    if args.resume:
-        state = resume_run(args.resume, batch_dir, project, unit)
-    else:
-        state = start_run(batch_dir, project, unit, settings, builder)
-        if state is None:
-            return 1
-    return process_batch(state, batch_dir, project, unit, settings, builder, set(args.approve))
+    try:
+        if args.resume:
+            state = resume_run(args.resume, batch_dir, project, unit, settings, mods)
+        else:
+            state = start_run(batch_dir, project, unit, settings, builder, mods)
+            if state is None:
+                return 1
+        return process_batch(state, batch_dir, project, unit, settings, builder, set(args.approve), mods)
+    except modules.ModuleError as exc:
+        raise RunnerError(str(exc)) from exc
 
 
 def main(argv: list | None = None) -> int:

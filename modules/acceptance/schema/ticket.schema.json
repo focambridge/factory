@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/factory-acceptance-ticket/1.0",
+  "title": "Ticket field added by the acceptance module",
+  "description": "The `acceptance` field a ticket may have in a project that uses the acceptance module. It links the ticket to the spec.",
+  "type": "object",
+  "properties": {
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Links to the acceptance spec. Each linked scenario or rule is proven by tests named with its id, run after the build.",
+      "properties": {
+        "implements": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(F[0-9]+-S[0-9]+|R[0-9]+)$"},
+          "description": "New behaviour: scenarios (F1-S2) and domain rules (R3) this ticket makes pass. Built test-first when the spec's tdd is strict or red_check."
+        },
+        "verifies": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^(F[0-9]+-S[0-9]+|R[0-9]+)$"},
+          "description": "Behaviour that already exists: the ticket adds tests that must pass. No test-first phase."
+        },
+        "constraints": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[AC][0-9]+$"},
+          "description": "Constraints this ticket establishes (e.g. writes the check script). From then on every later ticket in the unit must keep passing them."
+        }
+      }
+    }
+  }
+}

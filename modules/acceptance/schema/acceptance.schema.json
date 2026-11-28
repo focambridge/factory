@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/schemas/factory-acceptance/1.0",
+  "title": "Acceptance spec settings",
+  "description": "projects/<project>/acceptance/acceptance.yaml: what the finished app must do, how strictly it is built test-first, and how each unit runs its tests.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "summary", "tdd", "units"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "status": {
+      "enum": ["draft", "approved"],
+      "description": "draft: still being written; nothing is built against it. approved: a person has read and accepted it."
+    },
+    "approved": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "by": {"type": "string"},
+        "date": {"type": "string", "format": "date"}
+      }
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 20,
+      "description": "In a paragraph: what the finished app does and for whom, in the glossary's terms."
+    },
+    "tdd": {
+      "enum": ["strict", "red_check", "off"],
+      "description": "strict: for each ticket the builder first writes only the tests, which must fail; they are then frozen while it writes the code. red_check: one build; the new tests must fail against the old code and pass against the new. off: the linked tests must pass, nothing more."
+    },
+    "units": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "How each unit that has features or rules runs its tests.",
+      "propertyNames": {"pattern": "^[a-z][a-z0-9-]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["test_command", "test_paths"],
+        "properties": {
+          "test_command": {
+            "type": "string",
+            "pattern": "\\{report\\}",
+            "description": "Runs the unit's tests from the unit folder and writes a JUnit XML report to {report}. e.g. '.venv/bin/python -m pytest -q --junitxml={report}' or 'npx vitest run --reporter=default --reporter=junit --outputFile.junit={report}'."
+          },
+          "test_paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1},
+            "description": "Where tests live, relative to the unit folder: files, folders ending in / or globs. In strict TDD the tests phase may change only these."
+          },
+          "features_dir": {
+            "type": "string",
+            "minLength": 1,
+            "default": "features",
+            "description": "Folder in the unit where the factory writes the features as Gherkin .feature files. Owned by the factory: tickets cannot change it."
+          }
+        }
+      }
+    }
+  }
+}

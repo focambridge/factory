@@ -1,0 +1,24 @@
+# Architectural and financial constraints: rules the app keeps that are not
+# behaviour. A constraint checked by a command runs from the unit folder on the
+# ticket that establishes it (acceptance.constraints: [A1]) and on every later
+# ticket in the unit. A reviewed one is checked by a person at approval.
+
+architecture:
+  - id: A1
+    statement: TODO e.g. The domain package never imports the web framework.
+    # units: [app]                    # default: every unit in acceptance.yaml
+    verification:
+      method: command                 # command | review
+      command: TODO e.g. .venv/bin/python tools/check_imports.py
+
+financial:
+  - id: C1
+    kind: build_budget                # enforced by the factory: no attempt starts once spent
+    statement: Building the whole project costs at most 30 USD of Claude usage.
+    limit: {amount: 30, currency: USD, period: project}     # period: project | batch
+  - id: C2
+    kind: running_cost                # what the finished app may cost to run
+    statement: TODO e.g. One request makes at most one model call costing under 0.01 USD.
+    limit: {amount: 0.01, currency: USD, period: request}   # month | day | request | user | other
+    verification:
+      method: review                  # or command, e.g. infracost or a cost-estimate script

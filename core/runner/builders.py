@@ -39,6 +39,12 @@ class BuildContext:
     unit: object = None      # core.project.Unit
     project: object = None   # core.project.Project
     commands: dict = field(default_factory=dict)  # the ticket's technical.commands
+    # Set when a module splits the attempt into phases (core.modules.Phase); None for one build.
+    phase: object = None
+    phase_number: int = 1
+    phase_count: int = 1
+    frozen_files: list = field(default_factory=list)     # repository paths this phase must not change
+    prompt_sections: list = field(default_factory=list)  # lines the project's modules add to the prompt
 
 
 @dataclass
@@ -72,6 +78,8 @@ class FixtureBuilder(NoopBuilder):
 
     If that tree has attempt-N subdirectories, attempt N uses attempt-N, or the
     highest one below N. That lets you rehearse a failure followed by a fix.
+    When a module splits the attempt into phases, phase P uses a phase-P
+    subdirectory of that tree (e.g. DEMO-1/phase-tests/, DEMO-1/phase-code/).
     """
 
     name = "fixture"
@@ -91,6 +99,11 @@ class FixtureBuilder(NoopBuilder):
         if numbered:
             chosen = max([n for n in numbered if n <= ctx.attempt] or [numbered[0]])
             source = root / f"attempt-{chosen}"
+        if ctx.phase is not None:
+            phased = source / f"phase-{ctx.phase.name}"
+            if not phased.is_dir():
+                return BuildOutcome(True, f"no fixture for phase {ctx.phase.name} at {phased}: no changes made")
+            source = phased
         copied = 0
         for f in sorted(source.rglob("*")):
             if f.is_file():
@@ -212,13 +225,32 @@ class ClaudeBuilder:
             "",
             "Every acceptance criterion is verified independently after you finish.",
         ]
+        parts += self._phase(ctx)
         parts += self._contracts(ctx)
+        if ctx.prompt_sections:
+            parts += [""] + list(ctx.prompt_sections)
         parts += ["", "## Ticket", "```yaml", yaml.safe_dump(t, sort_keys=False).rstrip(), "```"]
         if ctx.feedback:
             parts += ["", f"## Attempt {ctx.attempt}: the previous attempt failed",
                       "The worktree was reset. Fix these problems:", ""]
             parts += [f"- {note}" for note in ctx.feedback]
         return "\n".join(parts) + "\n"
+
+    def _phase(self, ctx: BuildContext) -> list:
+        phase = ctx.phase
+        if phase is None:
+            return []
+        lines = ["", f"## {phase.title}",
+                 f"This attempt has {ctx.phase_count} phases; this is phase {ctx.phase_number}. "
+                 f"Do only this phase's work, then stop. The factory checks each phase before the next one."]
+        if phase.only_paths is not None:
+            lines.append("- In this phase, change only files matching: " + ", ".join(phase.only_paths))
+        if phase.frozen and ctx.frozen_files:
+            lines.append("- These files were written in an earlier phase and are frozen; do not change them:")
+            lines += [f"   - {p}" for p in ctx.frozen_files]
+        lines += [f"- {line}" if not line.startswith(("-", " ", "#", "`")) and line else line
+                  for line in phase.instructions]
+        return lines
 
     def _contracts(self, ctx: BuildContext) -> list:
         unit, project = ctx.unit, ctx.project

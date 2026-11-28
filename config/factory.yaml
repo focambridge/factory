@@ -8,6 +8,7 @@ paths:
   ticket_template: schema/ticket.template.yaml
   projects: projects
   worktrees: work/worktrees     # one git worktree per batch run
+  modules: modules              # optional modules (extra layers); a project lists the ones it uses
 
 # Definition-of-Ready gate limits. Anything over these goes back for decomposition.
 gate:

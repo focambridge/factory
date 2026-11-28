@@ -33,6 +33,10 @@ Options: `--port 9000` to use another port, `--no-browser` to not open a window.
 - **Outputs**: where the code, artifacts and settings are, with Show in Finder,
   a file browser for the project repository, and its recent history.
 - **Guide**: how the factory works, its limits and where everything lives.
+- **Modules**: optional layers (see `modules/`) appear as an extra project tab,
+  sections on ticket and draft pages, and an option on the new-project page.
+  A module describes these screens as blocks (`console/web/src/components/ModuleBlocks.tsx`
+  draws them), so adding a module needs no web build.
 
 Everything it does goes through the same files and commands as the terminal
 tools (`core/ticket_check/dor_check.py`, `core/runner/run_batch.py`), so you can
@@ -70,5 +74,5 @@ forwards API calls to the console server, which must be running. When done:
 ## Tests
 
 ```
-.venv/bin/python -m pytest -q console/tests
+.venv/bin/python -m pytest -q console/tests modules/acceptance/tests
 ```

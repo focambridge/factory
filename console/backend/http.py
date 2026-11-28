@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import drafts, factory as fx, jobs
-from .factory import BadRequest, NotFound
+from .factory import BadRequest, NotFound, modules
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
 TEXT_TYPES = {".md", ".txt", ".patch", ".log", ".yaml", ".yml", ".py", ".ts", ".tsx", ".js", ".jsx", ".css",
@@ -37,7 +37,20 @@ def _config(req, q, body):
 
 @route("GET", "/api/guide")
 def _guide(req, q, body):
-    return {"planning_guide": drafts.GUIDE.read_text()}
+    fx.config()
+    guides = []
+    for name in modules.installed():
+        try:
+            m = modules.load(name)
+            guides.append({"module": name, "title": m.title, "text": m.console_guide()})
+        except Exception:  # noqa: BLE001
+            continue
+    return {"planning_guide": drafts.GUIDE.read_text(), "modules": guides}
+
+
+@route("GET", "/api/projects/{p}/modules/{m}")
+def _module_view(req, q, body, p, m):
+    return fx.module_view(p, m)
 
 
 @route("GET", "/api/projects")
@@ -148,7 +161,8 @@ def _drafts(req, q, body):
 
 @route("POST", "/api/drafts")
 def _new_draft(req, q, body):
-    return drafts.start_project_draft(body.get("name", "").strip(), body.get("description", "")).view()
+    return drafts.start_project_draft(body.get("name", "").strip(), body.get("description", ""),
+                                      [str(m) for m in body.get("modules") or []]).view()
 
 
 @route("GET", "/api/drafts/{d}")
@@ -179,6 +193,25 @@ def _discard(req, q, body, d):
 @route("POST", "/api/open")
 def _open(req, q, body):
     return jobs.open_path(body.get("path", ""))
+
+
+def register_module_routes() -> None:
+    """Routes that installed modules add, under /api/modules/<name>/."""
+    fx.config()
+    for name in modules.installed():
+        try:
+            extra = modules.load(name).console_routes() or []
+        except Exception as exc:  # noqa: BLE001 - the console still starts without the module
+            print(f"module {name}: not loaded: {exc}")
+            continue
+        for method, pattern, fn in extra:
+            if not pattern.startswith(f"/api/modules/{name}/"):
+                print(f"module {name}: route {pattern} ignored (module routes start with /api/modules/{name}/)")
+                continue
+            route(method, pattern)(fn)
+
+
+register_module_routes()
 
 
 # ---------------------------------------------------------------- handler

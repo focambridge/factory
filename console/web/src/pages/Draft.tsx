@@ -5,6 +5,7 @@ import { useApi } from "../hooks";
 import { TicketView } from "../components/TicketView";
 import { TicketFindings } from "../components/GateReport";
 import { JobPanel } from "../components/JobPanel";
+import { ModuleSections } from "../components/ModuleBlocks";
 import { Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, Note, useToast, VerdictChip } from "../components/ui";
 
 export function DraftPage() {
@@ -38,13 +39,15 @@ export function DraftPage() {
     return null;
   };
   const ready = d.check?.ready;
+  const kind = d.mode === "batch" ? " (new batch)" : d.mode === "layer" ? ` (adding ${d.layer})` : "";
+  const moduleErrors = Object.values(d.check?.modules || {}).flatMap((m: any) => m.errors || []);
 
   return (
     <div>
-      <Crumbs items={[["Projects", "/"], [`Draft: ${d.name}${d.mode === "batch" ? " (new batch)" : ""}`, null]]} />
+      <Crumbs items={[["Projects", "/"], [`Draft: ${d.name}${kind}`, null]]} />
       <div className="page-head">
         <div>
-          <h1>{d.mode === "batch" ? `New batch for ${d.name}` : `Draft: ${d.name}`}</h1>
+          <h1>{d.mode === "batch" ? `New batch for ${d.name}` : d.mode === "layer" ? `${d.name}: ${d.module_blocks?.[0]?.title || d.layer}` : `Draft: ${d.name}`}</h1>
           <p>
             Review what Claude planned. Read each ticket, edit anything, or tell Claude what to change. Nothing is added
             to the factory until you save.
@@ -73,11 +76,15 @@ export function DraftPage() {
               {b.errors.length > 0 && <span style={{ color: "var(--bad)" }}>{b.errors.join("; ")}</span>}
             </div>
           ))}
+          {d.no_tickets && <div className="small muted">No tickets yet: they are drafted once you approve the first step below.</div>}
+          {moduleErrors.length > 0 && !d.module_blocks?.length && <Note tone="bad">{moduleErrors.join("; ")}</Note>}
           {d.rejected?.length > 0 && (
             <Note tone="muted">Ignored files Claude should not write: {d.rejected.join(", ")}</Note>
           )}
         </div>
       )}
+
+      {!job && <ModuleSections sections={d.module_blocks} readOnly={!!d.saved} onData={(nd) => nd.files && setData(nd)} onChanged={reload} />}
 
       {tickets.length > 0 && <h2>Tickets ({tickets.length})</h2>}
       {tickets.map((f: any) => {
@@ -151,14 +158,16 @@ export function DraftPage() {
             <p className="card-sub">
               {d.mode === "batch"
                 ? `Adds the new tickets to ${d.name}.`
+                : d.mode === "layer"
+                ? `Adds these files to ${d.name} and lists ${d.layer} in its project.yaml.`
                 : `Adds ${d.name} to the factory and the menu. Next you create its repository and build it.`}
             </p>
             {!ready && <Note tone="warn">The gate is not happy yet. You can save and fix the tickets later, but the batch will not build until they pass.</Note>}
             <ErrorNote error={err} />
             <div className="row">
               <button className="btn btn-primary"
-                onClick={() => api.post(`${path}/save`).then((r) => { toast("Saved"); navigate(d.mode === "batch" ? `/p/${encodeURIComponent(r.project)}/tickets` : `/p/${encodeURIComponent(r.project)}`); }).catch((e) => setErr(e.message))}>
-                {d.mode === "batch" ? "Add these tickets to the project" : "Save the project"}
+                onClick={() => api.post(`${path}/save`).then((r) => { toast("Saved"); navigate(d.mode === "batch" ? `/p/${encodeURIComponent(r.project)}/tickets` : d.mode === "layer" ? `/p/${encodeURIComponent(r.project)}/m-${d.layer}` : `/p/${encodeURIComponent(r.project)}`); }).catch((e) => setErr(e.message))}>
+                {d.mode === "batch" ? "Add these tickets to the project" : d.mode === "layer" ? "Add to the project" : "Save the project"}
               </button>
               <button className="btn btn-danger"
                 onClick={() => { if (window.confirm("Discard this draft?")) api.del(path).then(() => navigate("/")); }}>
