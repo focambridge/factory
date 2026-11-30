@@ -156,6 +156,7 @@ def _run_summary(state: dict) -> dict:
         "tickets": [{k: t.get(k) for k in ("id", "status", "attempts", "commit", "cost_usd", "sequence")}
                     for t in state.get("tickets", [])],
         "warnings": state.get("warnings") or [],
+        "report": state.get("report"),
     }
 
 
@@ -488,6 +489,18 @@ def artifact_summary(project: proj.Project, ticket_id: str) -> dict | None:
         "changed_files": report.get("changed_files", []), "attempts": attempts, "files": files,
         "stopped": report.get("stopped"),
     }
+
+
+def report_file(name: str, file: str) -> Path:
+    """A run's PDF report card, projects/<project>/reports/<run-id>.pdf."""
+    project = load(name)
+    if not re.match(r"^[A-Za-z0-9._-]+\.pdf$", file or ""):
+        raise NotFound(f"no report {file!r}")
+    folder = str((config().get("reports") or {}).get("folder", "reports"))
+    path = safe_child(project.dir / folder, file)
+    if not path.is_file():
+        raise NotFound(f"no report {file!r}")
+    return path
 
 
 def project_file(name: str, rel: str) -> Path:

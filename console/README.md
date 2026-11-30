@@ -32,6 +32,8 @@ Options: `--port 9000` to use another port, `--no-browser` to not open a window.
   see why a ticket failed, merge finished work.
 - **Outputs**: where the code, artifacts and settings are, with Show in Finder,
   a file browser for the project repository, and its recent history.
+- **Report cards**: each run's PDF report card, from the batch page (with a
+  button to make it again) and the Runs tab.
 - **Guide**: how the factory works, its limits and where everything lives.
 - **Modules**: optional layers (see `modules/`) appear as an extra project tab,
   sections on ticket and draft pages, and an option on the new-project page.

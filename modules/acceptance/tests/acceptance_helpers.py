@@ -163,7 +163,7 @@ class Env:
         return subprocess.run([sys.executable, str(FACTORY / "core" / "runner" / "run_batch.py"), str(self.batch),
                                "--builder", "fixture", "--config", str(self.config), *extra],
                               capture_output=True, text=True, cwd=self.root,
-                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "FACTORY_REPORT_UNCOMPRESSED": "1"})
 
     def gate(self) -> dict:
         proc = subprocess.run([sys.executable, str(FACTORY / "core" / "ticket_check" / "dor_check.py"),

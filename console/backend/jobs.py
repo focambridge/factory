@@ -141,6 +141,24 @@ def _finish_run(job: Job, code: int) -> None:
     job.log(f"[{EXIT_MEANING.get(code, 'finished')}]")
 
 
+def start_report(name: str, run_id: str, claude: bool = True) -> Job:
+    """Make a run's PDF report card again (core/report/report_card.py)."""
+    project = fx.load(name)
+    if not any(r.get("run_id") == run_id for r in fx.runs(project)):
+        raise fx.NotFound(f"no run {run_id} in {name}")
+    cmd = [sys.executable, FACTORY_ROOT / "core" / "report" / "report_card.py", project.dir, "--run", run_id]
+    if not claude:
+        cmd.append("--no-claude")
+
+    def work(job: Job):
+        code = _stream(job, cmd, FACTORY_ROOT)
+        job.exit_code = code
+        if code != 0:
+            job.status = "failed"
+
+    return _start("report", f"Report card for {run_id}", name, work, {"run_id": run_id})
+
+
 # --------------------------------------------------------------- git work
 
 def start_merge(name: str, branch: str) -> Job:

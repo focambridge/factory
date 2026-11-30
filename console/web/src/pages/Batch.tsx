@@ -4,6 +4,7 @@ import { api, batchPath, projectFileUrl, projectPath } from "../api";
 import { Job, useApi } from "../hooks";
 import { GateReport, TicketFindings } from "../components/GateReport";
 import { JobPanel } from "../components/JobPanel";
+import { ReportCard, ReportLink } from "../components/ReportCard";
 import { FileViewer } from "../components/FileViewer";
 import {
   CommandBox, Crumbs, ErrorNote, Explain, Loading, money, Note, PathRow, RunChip, StatusChip, VerdictChip,
@@ -163,6 +164,8 @@ export function BatchPage() {
         </table>
       </div>
 
+      {run && !running && <ReportCard project={project} run={run} onMade={reload} />}
+
       <div className="card">
         <h2>Gate check</h2>
         <GateReport gate={b.gate} />
@@ -179,6 +182,7 @@ export function BatchPage() {
                   <td><RunChip status={r.status} /></td>
                   <td className="small muted">{r.builder}</td>
                   <td className="small">{money(r.tickets.reduce((s: number, t: any) => s + (t.cost_usd || 0), 0))}</td>
+                  <td className="small"><ReportLink project={project} run={r} /></td>
                 </tr>
               ))}
             </tbody>

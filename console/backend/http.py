@@ -109,6 +109,16 @@ def _resume(req, q, body, p, u, b):
                              body.get("auth") or None).view()
 
 
+@route("GET", "/api/projects/{p}/reports/{f}")
+def _report(req, q, body, p, f):
+    return fx.report_file(p, f)
+
+
+@route("POST", "/api/projects/{p}/reports")
+def _make_report(req, q, body, p):
+    return jobs.start_report(p, str(body.get("run_id", "")), bool(body.get("claude", True))).view()
+
+
 @route("POST", "/api/projects/{p}/setup")
 def _setup(req, q, body, p):
     return jobs.start_setup(p).view()

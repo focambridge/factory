@@ -52,13 +52,14 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def start_console(root: Path, fake_claude: Path, home: Path | None = None) -> tuple:
-    """Start the console on a free port. Returns (base URL, process)."""
+def start_console(root: Path, fake_claude: Path, home: Path | None = None, env: dict | None = None) -> tuple:
+    """Start the console on a free port. Returns (base URL, process). `env` adds environment
+    variables, e.g. FACTORY_REPORT_FAKE_CLAUDE for a stand-in that writes report narratives."""
     home = Path(home or Path(root) / "home")
     home.mkdir(parents=True, exist_ok=True)
     port = free_port()
     env = {**os.environ, "FACTORY_CONSOLE_FAKE_CLAUDE": str(fake_claude), "HOME": str(home),
-           "PYTHONDONTWRITEBYTECODE": "1"}
+           "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
     proc = subprocess.Popen([sys.executable, str(Path(root) / "console" / "server.py"), "--no-browser",
                              "--port", str(port)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"

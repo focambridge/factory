@@ -116,7 +116,10 @@ have at least one test, all passing. Tickets that **verify** existing behaviour
 ## What gets recorded
 
 In each ticket's evidence: the phases (with what each changed and its red
-checks), and checks for every linked id (`test`, `red`) and constraint. The
+checks), and checks for every linked id (`test`, `red`) and constraint. Each
+run's PDF report card has an "Acceptance criteria and tests" section: the
+glossary, every scenario and rule with the ticket that proves it, and the
+constraints. The
 project's **Acceptance** tab shows every scenario and rule with the tickets that
 cover it and whether a build has proven it ("Proven, red first").
 
@@ -127,7 +130,7 @@ README). The core loads it only for projects that list it in `modules:`.
 Remove the folder and the factory still runs; a project that still lists it is
 refused with a clear message.
 
-It is written for module API 1.0 (`requires_api` in `module.yaml`) and uses
+It is written for module API 1.1 (`requires_api` in `module.yaml`) and uses
 only that API: the hooks, `core.modules` and, in `console.py`,
 `console.backend.module_api`. Its console screens are blocks drawn by the
 console's generic renderer, so no web build is needed. Its tests, including
@@ -142,6 +145,7 @@ modules/acceptance/
   checks.py            gate checks and coverage
   runner.py            spec sync, TDD phases, test results by id, constraints, budgets
   console.py           Acceptance tab, ticket section, drafting, API routes
+  report.py            its section in each run's PDF report card
   planning.md          the rules Claude follows when drafting a spec and tickets
   schema/              JSON Schemas for each file and the ticket field
   templates/           a blank spec to copy

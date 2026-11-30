@@ -126,6 +126,7 @@ export function GuidePage() {
             <tr><td style={{ width: 230 }}><b>Tickets and settings</b></td><td><code>projects/&lt;project&gt;/services/&lt;unit&gt;/tickets/&lt;batch&gt;/</code> in the factory folder</td></tr>
             <tr><td><b>Evidence for each ticket</b></td><td><code>projects/&lt;project&gt;/artifacts/&lt;ticket-id&gt;/</code>: the report (every check, pass or fail), the code changes (changes.patch), the prompt Claude got, and every log</td></tr>
             <tr><td><b>Run records</b></td><td><code>projects/&lt;project&gt;/runs/</code>: one file per run with each ticket's status, attempts and cost</td></tr>
+            <tr><td><b>Report cards</b></td><td><code>projects/&lt;project&gt;/reports/&lt;run-id&gt;.pdf</code>: a PDF made whenever a run stops, with how to use the app, every ticket in plain English (why, what, validation, tests, coding rules), how the code works with a functional diagram, and the run's details. Open it from the batch page or the Runs tab.</td></tr>
             <tr><td><b>The code</b></td><td>The project's own repository (shown on each project's Outputs tab). Merged work is on its main branch.</td></tr>
             <tr><td><b>Work in progress</b></td><td>Factory branches (<code>factory/&lt;unit&gt;/&lt;batch&gt;/&lt;time&gt;</code>) and their worktrees in <code>work/worktrees/</code></td></tr>
           </tbody>

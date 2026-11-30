@@ -6,6 +6,7 @@ import { KIND } from "../explain";
 import { JobPanel } from "../components/JobPanel";
 import { FileViewer } from "../components/FileViewer";
 import { ModuleTab } from "../components/ModuleBlocks";
+import { ReportLink } from "../components/ReportCard";
 import {
   Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, money, Note, PathRow, RunChip, StatusChip, useToast, when,
 } from "../components/ui";
@@ -279,11 +280,11 @@ function Runs({ p }: { p: any }) {
     <div className="card">
       <Explain title="What is a run?">
         A run builds one batch. It has its own branch and copy of the code. Its record shows what happened to each
-        ticket, how many attempts it took and what it cost.
+        ticket, how many attempts it took and what it cost. Every run that stops gets a PDF report card.
       </Explain>
       <table>
         <thead>
-          <tr><th>Started</th><th>Batch</th><th>Status</th><th>Tickets</th><th>Cost</th></tr>
+          <tr><th>Started</th><th>Batch</th><th>Status</th><th>Tickets</th><th>Cost</th><th>Report</th></tr>
         </thead>
         <tbody>
           {p.runs.map((r: any) => {
@@ -308,6 +309,7 @@ function Runs({ p }: { p: any }) {
                   ))}
                 </td>
                 <td className="small">{money(cost)}</td>
+                <td className="small"><ReportLink project={p.name} run={r} /></td>
               </tr>
             );
           })}

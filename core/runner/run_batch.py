@@ -28,6 +28,10 @@ Workflow for one batch:
   5. A ticket with risk.human_approval_required pauses the batch after its
      commit. Review it, then resume with --approve.
 
+Whenever a run stops (completed, paused for approval, or failed) it makes a PDF
+report card, projects/<project>/reports/<run-id>.pdf (config reports; see
+core/report/report_card.py). --no-report skips it.
+
 Optional modules the project uses (project.yaml `modules:`) can add to this:
 files committed when the run starts, phases within an attempt (for example
 tests first, then code), extra checks after the commands, and spend limits.
@@ -63,6 +67,7 @@ if str(FACTORY_ROOT) not in sys.path:
 
 from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
+from core.report import report_card  # noqa: E402
 from core.runner.builders import BUILDERS, BuildContext, BuilderError, make_builder  # noqa: E402
 from core.ticket_check import dor_check  # noqa: E402
 
@@ -136,6 +141,7 @@ class Settings:
     allowed_commands: list
     strip_env_prefixes: list
     set_env: dict
+    reports: object = None      # core.report.report_card.ReportSettings
 
 
 def load_settings(config: dict, root: Path) -> Settings:
@@ -154,6 +160,7 @@ def load_settings(config: dict, root: Path) -> Settings:
             allowed_commands=[re.compile(p) for p in runner.get("allowed_commands") or []],
             strip_env_prefixes=[str(p) for p in runner.get("strip_env_prefixes") or []],
             set_env={str(k): str(v) for k, v in (runner.get("set_env") or {}).items()},
+            reports=report_card.settings_from(config),
         )
     except (KeyError, TypeError, ValueError, re.error) as exc:
         raise RunnerError(f"config: runner settings missing or malformed: {exc}") from exc
@@ -718,9 +725,24 @@ def print_summary(state: dict) -> None:
     print(f"  changes  git -C {shown(state['workspace'])} diff {state['base_branch']}...{state['branch']}")
 
 
-def pause(state: dict, project: proj.Project, entry: dict) -> int:
+def report(state: dict, project: proj.Project, settings: Settings, builder) -> None:
+    """Make the run's PDF report card, if reports are on. Never stops the run."""
+    rs = settings.reports
+    if rs is None or not rs.auto:
+        return
+    info = report_card.make_safely(project, state, rs, report_card.claude_settings(builder, rs),
+                                   log=lambda line: print(line, flush=True))
+    if info:
+        state["report"] = info
+        save_state(project, state)
+        print(f"\nReport card: {shown(project.dir / info['pdf'])}")
+
+
+def pause(state: dict, project: proj.Project, entry: dict, settings: Settings | None = None, builder=None) -> int:
     state["status"] = "paused"
     save_state(project, state)
+    if settings is not None:
+        report(state, project, settings, builder)
     print_summary(state)
     art = project.artifacts / entry["id"]
     print(f"\n{entry['id']} needs human approval. Review what it changed:\n"
@@ -741,7 +763,7 @@ def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: pro
                 continue
             if entry["status"] == "awaiting_approval":
                 if entry["id"] not in approvals:
-                    return pause(state, project, entry)
+                    return pause(state, project, entry, settings, builder)
                 entry.update(status="done", approved=now())
                 save_state(project, state)
                 print(f"{entry['id']}: approved")
@@ -751,18 +773,20 @@ def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: pro
             if entry["status"] == "failed":
                 state.update(status="failed", finished=now())
                 save_state(project, state)
+                report(state, project, settings, builder)
                 print_summary(state)
                 print(f"\n{entry['id']} failed {entry['attempts']} attempts; see "
                       f"{shown(project.artifacts / entry['id'] / 'report.json')}")
                 return 1
             if entry["status"] == "awaiting_approval":
-                return pause(state, project, entry)
+                return pause(state, project, entry, settings, builder)
     except Exception:
         state["status"] = "error"
         save_state(project, state)
         raise
     state.update(status="completed", finished=now(), warnings=unit_warnings(unit, Path(state["worktree"])))
     save_state(project, state)
+    report(state, project, settings, builder)
     print_summary(state)
     print(f"\nReview, then merge to mark these tickets done for other batches:\n"
           f"  git -C {shown(state['workspace'])} merge {state['branch']}")
@@ -782,6 +806,8 @@ def run(args) -> int:
     settings = load_settings(config, root)
     if args.max_attempts:
         settings.max_attempts = args.max_attempts
+    if args.no_report:
+        settings.reports.auto = False
 
     batch_dir = args.batch.resolve()
     if not batch_dir.is_dir():
@@ -832,6 +858,7 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--auth", choices=["subscription", "api_key"],
                         help="how the claude builder signs in (overrides builder.auth)")
     parser.add_argument("--max-attempts", type=int, help="override runner.max_attempts")
+    parser.add_argument("--no-report", action="store_true", help="do not make the PDF report card")
     parser.add_argument("--config", type=Path, help="factory config file (default: config/factory.yaml)")
     args = parser.parse_args(argv)
     try:

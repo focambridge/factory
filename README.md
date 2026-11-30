@@ -36,6 +36,34 @@ next to the factory folder (for example `../My_Project`). The factory folder
 keeps the tickets, settings, run records and the evidence for every ticket.
 The console's **How the factory works** page explains everything in detail.
 
+## Report cards
+
+Every run makes a PDF **report card** when it stops (completed, paused for
+approval, or failed): `projects/<project>/reports/<run-id>.pdf`. Open it from
+the batch page or the project's Runs tab in the console. It has:
+
+- the project's name and description, what is being built, and the date and time
+- **How to use it**, near the start: what to install, the steps with exact commands, examples
+- the run's tickets in plain English: **why** each was written, **what** it
+  contributes, what it includes and leaves out, how it is **validated** (each
+  acceptance criterion and its result), the **tests** and checks the factory
+  ran, and the **coding constraints** it had to follow
+- **How it works**: a functional diagram, an explanation of the code and a map of the main files
+- sections from the project's modules (e.g. the acceptance spec), and the run's details
+
+Claude reads the run's code (read-only, with the run's sign-in) to write How to
+use, How it works and the diagram; that costs roughly $0.20 to $1 a report and
+is reused while the code is unchanged. Without Claude (a test builder, or
+`reports.narrative: none` in `config/factory.yaml`) the report is still made,
+with those parts from the README and the project's settings. To make one again:
+
+```
+.venv/bin/python core/report/report_card.py projects/<project>
+```
+
+(`--run <run-id>` for an older run, `--no-claude` to skip Claude.)
+`run_batch.py --no-report`, or `reports.auto: false`, turns them off.
+
 ## Optional modules
 
 The factory works from a description and tickets alone. **Modules** are extra
@@ -63,7 +91,7 @@ tests pass with the `modules/` folder empty.
 
 ```
 modules/<name>/
-  module.yaml       name, title, description, version, requires_api: "1.0"
+  module.yaml       name, title, description, version, requires_api: "1.1"
   __init__.py       MODULE = MyModule()   (a subclass of core.modules.FactoryModule)
   tests/            the module's own tests
 ```
@@ -78,12 +106,14 @@ modules/<name>/
   tickets, run records, ticket reports, gate limits...), and, in its console
   code, `console/backend/module_api.py`. Everything else in the factory may
   change.
-- **Versions.** `core/modules.API_VERSION` (now `1.0`) names that promise. A
+- **Versions.** `core/modules.API_VERSION` (now `1.1`) names that promise. A
   module says which version it was written for with `requires_api`; it loads
   when the major number matches and its minor number is not newer. Additions
   to the API raise the minor number, changes that can break modules the major.
   A module that cannot load is shown with the reason on the console's guide
   page, and the gate refuses projects that use it.
+- **Report cards** (API 1.1): `report_blocks(project, run_state)` adds a
+  section to each run's PDF, drawn from the same blocks as console screens.
 - **Console screens** are lists of blocks (headings, text, tables, code,
   notes, file editors, action buttons) returned by the module and drawn by
   `console/web/src/components/ModuleBlocks.tsx`, so no web build is needed.
@@ -157,6 +187,7 @@ templates/project/      a project to copy for new projects
 core/project.py         project model shared by the gate and the runner
 core/ticket_check/      Definition-of-Ready gate (dor_check.py)
 core/runner/            batch runner (run_batch.py) and builders
+core/report/            PDF report cards (report_card.py; content, narrative, diagram, pdf)
 core/modules.py         loads optional modules and defines their hooks
 modules/                optional modules, e.g. acceptance/
 work/                   run worktrees and demo workspaces (git-ignored)

@@ -91,6 +91,12 @@ class AcceptanceModule(modules.FactoryModule):
         spec = self.usable_spec(ctx.project)
         return runner.verify(spec, ctx) if spec else []
 
+    # ---------------------------------------------------- report cards
+
+    def report_blocks(self, project, run_state: dict) -> list:
+        from . import report
+        return report.blocks(project, run_state)
+
     # --------------------------------------------------------- console
 
     def console_tab(self, project) -> dict | None:

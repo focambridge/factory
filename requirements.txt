@@ -1,3 +1,4 @@
 PyYAML>=6.0,<7
 jsonschema>=4.0,<5
+reportlab>=4.0,<6  # PDF report cards
 pytest>=7  # default test_reference_command and the demo project

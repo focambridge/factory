@@ -54,6 +54,12 @@ def test_strict_tdd_builds_tests_first(env):
     assert len(first["phases"]) == 1  # the code phase never ran
     assert second["result"] == "pass"
 
+    # The run's report card has the acceptance section, with each scenario proven red first.
+    pdf = (env.project / run["report"]["pdf"]).read_bytes()
+    for words in (b"Acceptance criteria and tests", b"Scenarios and rules", b"Proven, red first",
+                  b"Test fails first", b"F1-S2"):
+        assert words in pdf, words
+
     # The feature files are protected: they appear in every ticket's effective scope.
     effective = yaml.safe_load((env.project / "artifacts" / "ST-3" / "ticket.effective.yaml").read_text())
     assert "features/" in effective["scope"]["protected_paths"]

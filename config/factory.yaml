@@ -46,6 +46,16 @@ runner:
     AWS_CONFIG_FILE: /dev/null
     AWS_EC2_METADATA_DISABLED: "true"
 
+# Report cards: a PDF for every run, projects/<project>/reports/<run-id>.pdf.
+reports:
+  auto: true                   # make one whenever a run stops (completed, paused, failed); run_batch --no-report skips it
+  folder: reports              # inside each project folder
+  narrative: claude            # claude: Claude reads the code (read-only) to write How to use, How it works and
+                               #   the functional diagram, with the run's sign-in (about $0.20 to $1 a report);
+                               # none: those parts come from the README and the project's settings
+  max_turns: 30
+  timeout_seconds: 600
+
 # The claude builder: Claude Code run headless (`claude -p`) in the unit folder.
 builder:
   auth: subscription           # subscription | api_key  (override with run_batch --auth)

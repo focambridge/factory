@@ -35,6 +35,9 @@ The runner
     prompt(ctx)                         lines added to the builder's prompt
     verify(check)                       [check dict] once commands and criteria have run
 
+Report cards (API 1.1)
+    report_blocks(project, run_state)   [block] for a section of the run's PDF report card
+
 The console (see console/backend)
     console_tab(project)                {"label": ...} for a project tab, or None
     console_view(project)               {"blocks": [...]} for that tab
@@ -49,7 +52,10 @@ The console (see console/backend)
     draft_blocks(draft_dir, meta)       [block] shown on the draft page
 
 Blocks are plain dicts the console draws (see console/web/src/components/ModuleBlocks.tsx),
-so a module needs no change to the web app.
+so a module needs no change to the web app. Report cards draw the same blocks in
+the PDF (core/report/pdf.py), apart from file editors and action buttons.
+
+API versions: 1.0 the first; 1.1 adds report_blocks.
 
 The module API
     A module uses only the hooks above, the data classes in this file, the
@@ -57,7 +63,7 @@ The module API
     objects they return (core/project.py), and, in its console code,
     console/backend/module_api.py. Nothing else in the factory is promised to
     stay the same. API_VERSION names this promise: a module says which version
-    it was written for in module.yaml (requires_api: "1.0"); it loads when the
+    it was written for in module.yaml (requires_api: "1.1"); it loads when the
     major number matches and its minor number is not newer than the factory's.
     Additions raise the minor number; changes that can break a module raise the
     major number.
@@ -76,7 +82,7 @@ import yaml
 
 from core.project import Project, ProjectError, Unit, escapes, path_matches  # noqa: F401  (part of the API)
 
-API_VERSION = "1.0"
+API_VERSION = "1.1"
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "factory_modules"
 PASSING = {"pass", "manual", "skipped", "indirect"}
@@ -197,6 +203,10 @@ class FactoryModule:
         return []
 
     def verify(self, ctx: CheckContext) -> list:
+        return []
+
+    # report cards (API 1.1)
+    def report_blocks(self, project, run_state: dict) -> list:
         return []
 
     # the console

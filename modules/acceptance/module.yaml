@@ -3,7 +3,7 @@
 name: acceptance
 title: Acceptance criteria and tests
 version: "1.0"
-requires_api: "1.0"      # the factory's module API this was written for (core/modules.py API_VERSION)
+requires_api: "1.1"      # the factory's module API this was written for (core/modules.py API_VERSION)
 description: >
   An extra layer between the description and the tickets: a domain model and
   glossary (DDD), features and scenarios (BDD), domain rules (unit tests), and
