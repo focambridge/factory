@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import drafts, factory as fx, jobs
+from . import drafts, factory as fx, jobs, nextstep
 from .factory import BadRequest, NotFound, modules
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -55,12 +55,25 @@ def _module_view(req, q, body, p, m):
 
 @route("GET", "/api/projects")
 def _projects(req, q, body):
-    return fx.list_projects()
+    out = []
+    for item in fx.list_projects():
+        if not item.get("error"):
+            try:
+                item["next_step"] = nextstep.for_project(item["name"])
+            except Exception as exc:  # noqa: BLE001 - shown on the card, never breaks the list
+                item["next_step"] = nextstep.step("The next step could not be worked out", str(exc), "bad")
+        out.append(item)
+    return out
 
 
 @route("GET", "/api/projects/{p}")
 def _project(req, q, body, p):
-    return fx.project_detail(p)
+    return {**fx.project_detail(p), "next_step": nextstep.for_project(p)}
+
+
+@route("GET", "/api/projects/{p}/next")
+def _project_next(req, q, body, p):
+    return nextstep.for_project(p)
 
 
 @route("PUT", "/api/projects/{p}/project-yaml")

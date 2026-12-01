@@ -5,6 +5,7 @@ import { JobPanel } from "../components/JobPanel";
 import { Chip } from "../components/ui";
 
 const TONE: Record<string, string> = { running: "info", succeeded: "good", failed: "bad", paused: "warn" };
+const LABEL: Record<string, string> = { running: "Running", succeeded: "Finished", failed: "Stopped", paused: "Paused for your review" };
 
 export function JobsPage() {
   const { data } = useApi<any[]>("/api/jobs", 2000);
@@ -14,7 +15,10 @@ export function JobsPage() {
       <div className="page-head">
         <div>
           <h1>Activity</h1>
-          <p>Everything the console has started since it was opened: drafts, runs, approvals, merges.</p>
+          <p>
+            Everything the console has started since it was opened: drafts, builds, approvals, merges. Click one to see
+            what it is doing, how long it usually takes and its log.
+          </p>
         </div>
       </div>
       <div className="card">
@@ -26,6 +30,7 @@ export function JobsPage() {
                 <td style={{ width: 160 }}>{new Date(j.started * 1000).toLocaleTimeString("en-GB")}</td>
                 <td>
                   <b>{j.title}</b>
+                  {j.status === "running" && j.expect && <div className="small muted">How long: {j.expect}</div>}
                   {j.project && (
                     <div className="small">
                       <Link to={`/p/${encodeURIComponent(j.project)}`} onClick={(e) => e.stopPropagation()}>
@@ -40,7 +45,7 @@ export function JobsPage() {
                   )}
                 </td>
                 <td style={{ width: 160 }}>
-                  <Chip tone={TONE[j.status]}>{j.status}</Chip>
+                  <Chip tone={TONE[j.status]}>{LABEL[j.status] || j.status}</Chip>
                 </td>
               </tr>
             ))}

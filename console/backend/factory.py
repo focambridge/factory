@@ -6,9 +6,12 @@ command-line tools see.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
+import math
 import re
 import shutil
+import statistics
 import subprocess
 import threading
 from pathlib import Path
@@ -213,6 +216,76 @@ def _ticket_summary(path: Path) -> dict:
     }
 
 
+# --------------------------------------------------------------- durations
+# How long things take, so every screen can say so. Builds are timed from this
+# computer's own earlier Claude runs; other steps have fixed, typical durations.
+
+DEFAULT_TICKET_MINUTES = (2, 5)
+DRAFT_EXPECT = "usually 2 to 6 minutes"
+DRAFT_EXPECT_MAX = 6 * 60
+
+
+def _minutes_per_attempt(state: dict) -> float | None:
+    """Minutes per build attempt in one finished Claude run, or None if it says nothing useful."""
+    if "claude" not in str(state.get("builder", "")) or state.get("status") not in ("completed", "failed"):
+        return None
+    try:
+        took = dt.datetime.fromisoformat(state["finished"]) - dt.datetime.fromisoformat(state["started"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    attempts = sum(t.get("attempts") or 0 for t in state.get("tickets", []))
+    if not attempts:
+        return None
+    minutes = took.total_seconds() / 60 / attempts
+    return minutes if 0.2 <= minutes <= 20 else None   # outside that, a pause or a stall, not a build
+
+
+def ticket_minutes(project: proj.Project | None = None) -> tuple:
+    """(low, high, from_history): typical minutes to build one ticket on this computer,
+    from the latest Claude runs of this project, else of any project, else a default."""
+    def samples(states):
+        return [m for m in map(_minutes_per_attempt, states) if m is not None][:8]
+    found = samples(runs(project)) if project else []
+    if not found:
+        folder = projects_dir()
+        states = []
+        for d in folder.iterdir() if folder.is_dir() else []:
+            for f in sorted((d / "runs").glob("*.json"), reverse=True) if (d / "runs").is_dir() else []:
+                try:
+                    states.append(json.loads(f.read_text()))
+                except (OSError, ValueError):
+                    continue
+        found = samples(states)
+    if not found:
+        return (*DEFAULT_TICKET_MINUTES, False)
+    typical = statistics.median(found)
+    low = max(1, math.floor(typical * 0.7))
+    return low, max(low + 1, math.ceil(typical * 1.8)), True
+
+
+def minutes_text(low: int, high: int) -> str:
+    """'2 to 5 minutes', '1 to 2 hours'."""
+    if high < 90:
+        return f"{low} to {high} minutes"
+    return f"{max(1, round(low / 60))} to {max(2, round(high / 60))} hours"
+
+
+def build_estimate(project: proj.Project, tickets: int) -> dict:
+    """How long building `tickets` tickets usually takes, in words, and an upper bound in seconds."""
+    low, high, from_history = ticket_minutes(project)
+    n = max(1, tickets)
+    each = f"{minutes_text(low, high)} a ticket" + (" on this computer" if from_history else "")
+    text = (f"usually {minutes_text(low * n, high * n)} for {n} tickets ({each})" if n > 1
+            else f"usually {minutes_text(low, high)}" + (" on this computer" if from_history else ""))
+    return {"tickets": n, "text": text, "max_seconds": high * n * 60}
+
+
+def unbuilt_tickets(project: proj.Project, batch: Path) -> int:
+    """Tickets in a batch that are not merged yet (the ones a run builds)."""
+    ids = [s["id"] for s in map(_ticket_summary, proj.ticket_files(batch)) if s.get("id")]
+    return len(ids) - len(_merged_ids(project, ids))
+
+
 # ------------------------------------------------------------------ views
 
 def list_projects() -> list:
@@ -317,6 +390,7 @@ def batch_detail(name: str, unit_name: str, batch: str) -> dict:
         "runs": [_run_summary(s) for s in run_states],
         "latest_run": run_states[0] if run_states else None,
         "workspace_ready": proj.is_git_repo(project.workspace),
+        "estimate": build_estimate(project, sum(1 for t in tickets if t.get("status") != "merged")),
         "command": f".venv/bin/python core/runner/run_batch.py {d.relative_to(FACTORY_ROOT)}",
     }
 

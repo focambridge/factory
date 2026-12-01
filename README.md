@@ -7,10 +7,50 @@ and merge the result. Everything can be done from a web console.
 
 ## Quick start
 
-**You need:** a Mac or Linux machine, `git`, Python 3.10 or later, and
-[Claude Code](https://docs.claude.com/en/docs/claude-code) signed in (run
-`claude` once in Terminal and sign in with your Claude account). Node is not
-needed to use the factory; only the projects it builds may need it.
+**You need:** a Mac or Linux machine, `git`, Python 3.10 or later, and a Claude
+account. Node is not needed to use the factory; only the projects it builds may
+need it.
+
+### Step 1. Set up Claude Code (once per computer)
+
+The factory does all its drafting and building through **Claude Code**: the
+`claude` command in Terminal. Without it the console still opens, but nothing
+can be drafted or built.
+
+1. Install it:
+
+   ```
+   curl -fsSL https://claude.ai/install.sh | bash
+   ```
+
+   (On a Mac with Homebrew, `brew install --cask claude-code` works too.)
+
+2. Open a **new** Terminal window and check that the command is found:
+
+   ```
+   claude --version
+   ```
+
+   It should print a version number. If it says `command not found`, follow
+   [Fix your PATH](https://code.claude.com/docs/en/troubleshoot-install.md#command-not-found-claude-after-installation).
+
+3. Sign in, once:
+
+   ```
+   claude
+   ```
+
+   Follow the prompts to log in with your Claude account. When Claude's prompt
+   appears, type `/exit`. Usage counts against your Claude plan; to pay per use
+   with an API key instead, see [Signing in to Claude](#signing-in-to-claude).
+
+The Claude desktop app is not enough on its own: it includes Claude Code but
+does not add the `claude` command to Terminal, and that command is what the
+factory runs.
+
+### Step 2. Install and start the factory
+
+In a Terminal window opened **after** step 1:
 
 ```
 git clone https://github.com/focambridge/factory.git
@@ -23,10 +63,36 @@ python3 -m venv .venv
 The console opens at http://localhost:8765. Leave that Terminal window open
 while you use it; Ctrl+C stops it.
 
-The factory starts with no projects. **Make your first one:** click
-**+ New project**, give it a name and describe what you want. Claude drafts the
-project and its tickets (2 to 6 minutes); review, edit or ask for changes, save,
-create its repository, and build it.
+### Step 3. Make your first project
+
+The factory starts with no projects. Click **+ New project** and fill in both
+boxes:
+
+- **Project name**: starts with a letter, then only letters, digits, `_` or `-`.
+  **No spaces**: `Quiz_Builder`, not `Quiz Builder`.
+- **What should it do?**: at least 30 characters; a sentence or two.
+
+The **Draft the project with Claude** button stays grey until both are right.
+Ticking an optional layer changes its label (for example to **Draft the
+acceptance spec with Claude**); it is the same button with the same rule.
+
+Click it. Claude drafts the project and its tickets (2 to 6 minutes); review,
+edit or ask for changes, save, create its repository, and build it. With the
+acceptance layer ticked there is one more step first: Claude drafts the
+acceptance spec, you approve it, and only then does Claude draft the tickets
+(another 2 to 6 minutes) that you review and save.
+
+You never have to guess what comes next: a banner at the top of every project
+and draft page says what is happening, how long it usually takes, and what to
+do next, with the button that does it.
+
+### If something does not work
+
+| What you see | What to do |
+| --- | --- |
+| The Draft button is grey | The line under the button says what is missing: usually a space in the name, or a description under 30 characters. |
+| A yellow note: *Claude Code is not installed on this computer* | The console cannot find `claude`. Do step 1, then stop the console (Ctrl+C) and start it again from a new Terminal window. |
+| Drafting starts, then fails | Run `claude` in Terminal. If it asks you to log in, do so, type `/exit`, and draft again. |
 
 **Your projects are yours:** the `projects/` folder is not shared through git,
 so the projects you make stay on your machine.
@@ -91,7 +157,7 @@ tests pass with the `modules/` folder empty.
 
 ```
 modules/<name>/
-  module.yaml       name, title, description, version, requires_api: "1.1"
+  module.yaml       name, title, description, version, requires_api: "1.2"
   __init__.py       MODULE = MyModule()   (a subclass of core.modules.FactoryModule)
   tests/            the module's own tests
 ```
@@ -106,12 +172,19 @@ modules/<name>/
   tickets, run records, ticket reports, gate limits...), and, in its console
   code, `console/backend/module_api.py`. Everything else in the factory may
   change.
-- **Versions.** `core/modules.API_VERSION` (now `1.1`) names that promise. A
+- **Versions.** `core/modules.API_VERSION` (now `1.2`) names that promise. A
   module says which version it was written for with `requires_api`; it loads
   when the major number matches and its minor number is not newer. Additions
   to the API raise the minor number, changes that can break modules the major.
   A module that cannot load is shown with the reason on the console's guide
   page, and the gate refuses projects that use it.
+- **Tell the person what to do next** (API 1.2). Every console screen says what
+  is happening, how long it takes, and what to do next and how (see "The rule
+  for every screen" in `console/README.md`). If your layer adds a step (a spec
+  to approve, say), return it from `next_step(project)` and
+  `draft_next_step(draft_dir, meta)`; it then appears in the banner at the top
+  of the project and draft pages. Give every background job you start how long
+  it takes and what follows: `module_api.start_job(..., expect=, then=, limit=)`.
 - **Report cards** (API 1.1): `report_blocks(project, run_state)` adds a
   section to each run's PDF, drawn from the same blocks as console screens.
 - **Console screens** are lists of blocks (headings, text, tables, code,
@@ -126,7 +199,9 @@ modules/<name>/
 ## Factory console
 
 The web interface for everything below: projects, tickets, drafting new projects
-with Claude, building, approving, merging and outputs. See `console/README.md`.
+with Claude, building, approving, merging and outputs. Every screen says what is
+happening, how long it takes, and what to do next. See `console/README.md`,
+including "The rule for every screen".
 
 ## Projects, services and integrations
 
@@ -193,16 +268,18 @@ modules/                optional modules, e.g. acceptance/
 work/                   run worktrees and demo workspaces (git-ignored)
 ```
 
-## Setup
+## Signing in to Claude
 
-See Quick start above. The terminal tools below do the same as the console.
+Quick start step 1 covers the usual case. The terminal tools below do the same
+as the console.
 
-The default builder is Claude, through the Claude Code CLI (`claude`). Install it
-(https://docs.claude.com/en/docs/claude-code), then choose how it signs in, per run:
+The default builder is Claude, through the Claude Code CLI (`claude`). It signs
+in one of two ways, set in `builder.auth` in `config/factory.yaml` or per run
+with `run_batch.py --auth`:
 
-- `--auth subscription` (the default, `builder.auth` in config): run `claude` once
-  and sign in with your Claude account. Usage counts against your plan.
-- `--auth api_key`: set `ANTHROPIC_API_KEY` in your shell, or store the key in the
+- `subscription` (the default): the Claude account you signed in with by running
+  `claude` (Quick start step 1). Usage counts against your plan.
+- `api_key`: set `ANTHROPIC_API_KEY` in your shell, or store the key in the
   macOS Keychain and name the item in `builder.claude.api_key_keychain_service`.
   Each ticket's report shows its cost.
 

@@ -27,6 +27,12 @@ from .factory import BadRequest, FACTORY_ROOT, NotFound, dor_check, modules, pro
 
 GUIDE = Path(__file__).with_name("planning_guide.md")
 DRAFT_TIMEOUT = 1200
+DRAFT_LIMIT = f"If Claude has not replied after {DRAFT_TIMEOUT // 60} minutes, it gives up and says so here."
+
+
+def _timing(then: str) -> dict:
+    """expect/then/limit for a drafting job."""
+    return {"expect": fx.DRAFT_EXPECT, "expect_max": fx.DRAFT_EXPECT_MAX, "then": then, "limit": DRAFT_LIMIT}
 UNIT_FILE = r"(services|integrations)/[a-z][a-z0-9-]*/unit\.yaml"
 TICKET_FILE = r"(services|integrations)/[a-z][a-z0-9-]*/tickets/batch-[0-9]+/[A-Za-z0-9._-]+\.ya?ml"
 PROJECT_PARTS = [r"project\.yaml", r"README\.md", UNIT_FILE, TICKET_FILE, r"seed/[A-Za-z0-9._/-]+"]
@@ -337,7 +343,9 @@ def start_project_draft(name: str, description: str, module_names: list | None =
                 + ("all batches READY" if meta["check"]["ready"] else "needs attention"))
         return {"draft_id": draft_id}
 
-    return jobs.start_callable("draft", f"Draft project {name}", None, work, {"draft_id": draft_id, "name": name})
+    return jobs.start_callable("draft", f"Draft project {name}", None, work, {"draft_id": draft_id, "name": name},
+                               **_timing("When it finishes, the draft opens for you to review. Nothing is saved "
+                                         "until you press Save."))
 
 
 def start_batch_draft(project_name: str, description: str):
@@ -375,7 +383,9 @@ def start_batch_draft(project_name: str, description: str):
         return {"draft_id": draft_id}
 
     return jobs.start_callable("draft", f"Draft a new batch for {project.name}", project.name, work,
-                               {"draft_id": draft_id, "name": project.name})
+                               {"draft_id": draft_id, "name": project.name},
+                               **_timing("When it finishes, the new tickets open as a draft for you to review. "
+                                         "They are added to the project only when you save them."))
 
 
 def existing_files(d: Path, meta: dict) -> dict | None:
@@ -433,7 +443,9 @@ def start_revision(draft_id: str, feedback: str):
         return {"draft_id": draft_id}
 
     return jobs.start_callable("draft", f"Revise draft {meta['name']}", meta["name"] if meta["mode"] != "project"
-                               else None, work, {"draft_id": draft_id, "name": meta["name"]})
+                               else None, work, {"draft_id": draft_id, "name": meta["name"]},
+                               **_timing("When it finishes, this page shows the revised draft and the gate's "
+                                         "check of it."))
 
 
 def start_layer_draft(project_name: str, module_name: str, notes: str, title: str, first: dict):
@@ -466,7 +478,9 @@ def start_layer_draft(project_name: str, module_name: str, notes: str, title: st
         job.log(f"Draft ready: {len(files)} files.")
         return {"draft_id": draft_id, "navigate": f"/drafts/{draft_id}"}
 
-    return jobs.start_callable("draft", title, project.name, work, {"draft_id": draft_id, "name": project.name})
+    return jobs.start_callable("draft", title, project.name, work, {"draft_id": draft_id, "name": project.name},
+                               **_timing("When it finishes, the draft opens for you to review. Nothing changes in "
+                                         "the project until you save it."))
 
 
 def list_drafts() -> list:
@@ -475,8 +489,20 @@ def list_drafts() -> list:
         if (d / "draft.json").is_file():
             m = _meta(d)
             items.append({k: m.get(k) for k in ("id", "mode", "name", "status", "created", "saved")}
-                         | {"ready": (m.get("check") or {}).get("ready")})
+                         | {"ready": (m.get("check") or {}).get("ready"), "label": _short_label(m)})
     return items
+
+
+def _short_label(meta: dict) -> str:
+    """Where a draft stands, in a word or two (the menu shows it)."""
+    from . import jobs
+    if jobs.running(draft_id=meta.get("id")):
+        return "Claude is writing"
+    if meta.get("status") == "drafting":
+        return "not finished"
+    if meta.get("no_tickets") and meta.get("mode") in ("project", "batch"):
+        return "step 1 of 2" if meta.get("stage") == "spec" else "no tickets yet"
+    return "ready to save" if (meta.get("check") or {}).get("ready") else "needs changes"
 
 
 def draft_detail(draft_id: str) -> dict:
@@ -502,7 +528,11 @@ def draft_detail(draft_id: str) -> dict:
             blocks = [{"type": "note", "tone": "bad", "text": f"{m.title}: {type(exc).__name__}: {exc}"}]
         if blocks:
             module_blocks.append({"module": m.name, "title": m.title, "blocks": blocks})
-    return {**meta, "dir": str(d), "files": files, "rejected": rejected, "module_blocks": module_blocks}
+    detail = {**meta, "dir": str(d), "files": files, "rejected": rejected, "module_blocks": module_blocks,
+              "has_tickets": any("/tickets/" in rel for rel in files)}
+    from . import nextstep
+    detail["next_step"] = nextstep.for_draft(d, detail)
+    return detail
 
 
 def save_draft_file(draft_id: str, rel: str, raw: str) -> dict:
@@ -530,6 +560,13 @@ def save_draft(draft_id: str) -> dict:
     meta = _meta(d)
     if meta.get("saved"):
         raise BadRequest("this draft has already been saved")
+    from . import jobs
+    if jobs.running(draft_id=draft_id):
+        raise BadRequest("Claude is still writing this draft. Wait until it finishes (the top of the page shows "
+                         "how far it has got), then save.")
+    if meta.get("no_tickets") and meta["mode"] in ("project", "batch"):
+        raise BadRequest("This draft has no tickets yet, so the project would have nothing to build. Finish the "
+                         "step at the top of the page first: Claude then drafts the tickets, and you save after that.")
     if meta["mode"] == "project":
         target = fx.projects_dir() / meta["name"]
         if target.exists():
@@ -549,7 +586,8 @@ def save_draft(draft_id: str) -> dict:
     meta["saved"] = time.time()
     meta["history"].append({"at": time.time(), "action": "saved"})
     _save_meta(d, meta)
-    return {"project": meta["name"]}
+    target_tab = {"batch": "/tickets", "layer": f"/m-{meta.get('layer')}"}.get(meta["mode"], "")
+    return {"project": meta["name"], "navigate": f"/p/{meta['name']}{target_tab}"}
 
 
 def discard_draft(draft_id: str) -> dict:

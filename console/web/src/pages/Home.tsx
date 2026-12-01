@@ -98,7 +98,12 @@ export function HomePage() {
                     </>
                   )}
                 </div>
-                {!p.workspace_ready && <div className="small muted" style={{ marginTop: 6 }}>Repository not created yet</div>}
+                {p.next_step && (
+                  <div className="small next-line">
+                    <b>{p.next_step.job ? "Happening now:" : p.next_step.tone === "good" ? "Done:" : "Next:"}</b>{" "}
+                    {p.next_step.title.replace(/^In progress: /, "")}
+                  </div>
+                )}
               </>
             )}
           </Link>

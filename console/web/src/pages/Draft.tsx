@@ -4,8 +4,8 @@ import { api } from "../api";
 import { useApi } from "../hooks";
 import { TicketView } from "../components/TicketView";
 import { TicketFindings } from "../components/GateReport";
-import { JobPanel } from "../components/JobPanel";
 import { ModuleSections } from "../components/ModuleBlocks";
+import { NextStep } from "../components/NextStep";
 import { Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, Note, useToast, VerdictChip } from "../components/ui";
 
 export function DraftPage() {
@@ -53,17 +53,12 @@ export function DraftPage() {
             to the factory until you save.
           </p>
         </div>
-        {d.saved ? <Chip tone="good">Saved</Chip> : <Chip tone={ready ? "good" : "warn"}>{ready ? "Passes the gate" : "Needs attention"}</Chip>}
+        {job ? <Chip tone="info">Claude is writing</Chip> : d.saved ? <Chip tone="good">Saved</Chip>
+          : <Chip tone={chipTone(d.next_step)}>{d.next_step?.chip || (ready ? "Ready to save" : "Needs attention")}</Chip>}
       </div>
 
-      {job && (
-        <div className="card">
-          <JobPanel jobId={job} hint="Claude is writing the draft. This usually takes 2 to 6 minutes."
-            onDone={() => { setJob(null); reload(); }} />
-        </div>
-      )}
-
-      {d.status === "drafting" && !job && <Note tone="warn">This draft was not finished (Claude may have failed). Check Activity, or discard it and try again.</Note>}
+      <NextStep step={job ? null : d.next_step} job={job} onJob={setJob} onChanged={reload}
+        onJobDone={() => { setJob(null); reload(); }} />
 
       {d.summary && (
         <div className="card">
@@ -76,15 +71,16 @@ export function DraftPage() {
               {b.errors.length > 0 && <span style={{ color: "var(--bad)" }}>{b.errors.join("; ")}</span>}
             </div>
           ))}
-          {d.no_tickets && <div className="small muted">No tickets yet: they are drafted once you approve the first step below.</div>}
+          {d.no_tickets && !job && <div className="small muted">No tickets yet: they are drafted once you approve the first step (see the top of the page).</div>}
           {moduleErrors.length > 0 && !d.module_blocks?.length && <Note tone="bad">{moduleErrors.join("; ")}</Note>}
           {d.rejected?.length > 0 && (
-            <Note tone="muted">Ignored files Claude should not write: {d.rejected.join(", ")}</Note>
+            <Note tone="muted">Claude also wrote files that do not belong in this step, so they were left out: {d.rejected.join(", ")}</Note>
           )}
         </div>
       )}
 
-      {!job && <ModuleSections sections={d.module_blocks} readOnly={!!d.saved} onData={(nd) => nd.files && setData(nd)} onChanged={reload} />}
+      {!job && <ModuleSections sections={d.module_blocks} readOnly={!!d.saved} onData={(nd) => nd.files && setData(nd)}
+        onChanged={reload} onJob={setJob} />}
 
       {tickets.length > 0 && <h2>Tickets ({tickets.length})</h2>}
       {tickets.map((f: any) => {
@@ -162,11 +158,11 @@ export function DraftPage() {
                 ? `Adds these files to ${d.name} and lists ${d.layer} in its project.yaml.`
                 : `Adds ${d.name} to the factory and the menu. Next you create its repository and build it.`}
             </p>
-            {!ready && <Note tone="warn">The gate is not happy yet. You can save and fix the tickets later, but the batch will not build until they pass.</Note>}
+            {!ready && d.has_tickets && <Note tone="warn">The gate is not happy yet. You can save and fix the tickets later, but the batch will not build until they pass.</Note>}
             <ErrorNote error={err} />
             <div className="row">
-              <button className="btn btn-primary"
-                onClick={() => api.post(`${path}/save`).then((r) => { toast("Saved"); navigate(d.mode === "batch" ? `/p/${encodeURIComponent(r.project)}/tickets` : d.mode === "layer" ? `/p/${encodeURIComponent(r.project)}/m-${d.layer}` : `/p/${encodeURIComponent(r.project)}`); }).catch((e) => setErr(e.message))}>
+              <button className="btn btn-primary" disabled={!d.has_tickets && d.mode !== "layer"}
+                onClick={() => api.post(`${path}/save`).then((r) => { toast("Saved"); navigate(r.navigate || `/p/${encodeURIComponent(r.project)}`); }).catch((e) => setErr(e.message))}>
                 {d.mode === "batch" ? "Add these tickets to the project" : d.mode === "layer" ? "Add to the project" : "Save the project"}
               </button>
               <button className="btn btn-danger"
@@ -174,6 +170,11 @@ export function DraftPage() {
                 Discard draft
               </button>
             </div>
+            {!d.has_tickets && d.mode !== "layer" && (
+              <div className="small muted" style={{ marginTop: 8 }}>
+                You can save once the draft has tickets. The step at the top of the page says how to get them.
+              </div>
+            )}
             <Explain title="Where does it go?">
               The files are copied into the factory's <code>projects/{d.name}</code> folder. The draft itself is kept in
               <code> work/drafts</code> until you discard it.
@@ -184,6 +185,12 @@ export function DraftPage() {
       {d.saved && <Note tone="good">This draft has been saved. <a href={`#/p/${encodeURIComponent(d.name)}`}>Go to the project</a>.</Note>}
     </div>
   );
+}
+
+function chipTone(step: any): string {
+  if (!step) return "muted";
+  if (step.tone === "warn" || step.tone === "bad") return "warn";
+  return step.chip === "Ready to save" || step.tone === "good" ? "good" : "info";
 }
 
 function FileEditor({ raw, onSave }: { raw: string; onSave: (raw: string) => Promise<any> }) {

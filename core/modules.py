@@ -51,11 +51,30 @@ The console (see console/backend)
     check_draft(draft_dir, project, meta)   {"ready", "errors", "warnings"}
     draft_blocks(draft_dir, meta)       [block] shown on the draft page
 
+Telling the person what to do next (API 1.2)
+    next_step(project)                  a step for the project page's "next step" banner, or None
+    draft_next_step(draft_dir, meta)    a step for the draft page's banner, or None
+
+    Every console screen answers three questions in every state: what is happening now,
+    how long it takes, and what the person does next and how (console/README.md). A
+    module whose layer adds a step (approve a spec, say) says so through these hooks, and
+    says how long its own background jobs take (module_api.start_job's expect, then, limit).
+
+    A step is a dict: {"title", "text", "tone" (info | good | warn | bad), "expect" (how
+    long, in words), "actions": [{"label", "link"} or {"label", "method", "path", "body",
+    "confirm", "disabled", "help"}] (the shape of an action block), "chip" (a short label
+    for the draft page)}. See console/backend/nextstep.py. next_step
+    also sets "when": "before_build" (it blocks building, e.g. a spec to approve: shown
+    before any build step) or "no_work" (more work to suggest: shown only when nothing is
+    left to build or merge). draft_next_step may instead return {"prefix": "Step 2 of 2"}
+    to keep the console's own step and only number it.
+
 Blocks are plain dicts the console draws (see console/web/src/components/ModuleBlocks.tsx),
 so a module needs no change to the web app. Report cards draw the same blocks in
 the PDF (core/report/pdf.py), apart from file editors and action buttons.
 
-API versions: 1.0 the first; 1.1 adds report_blocks.
+API versions: 1.0 the first; 1.1 adds report_blocks; 1.2 adds next_step, draft_next_step and the
+timing arguments of module_api.start_job.
 
 The module API
     A module uses only the hooks above, the data classes in this file, the
@@ -82,7 +101,7 @@ import yaml
 
 from core.project import Project, ProjectError, Unit, escapes, path_matches  # noqa: F401  (part of the API)
 
-API_VERSION = "1.1"
+API_VERSION = "1.2"
 FACTORY_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "factory_modules"
 PASSING = {"pass", "manual", "skipped", "indirect"}
@@ -242,6 +261,13 @@ class FactoryModule:
 
     def draft_blocks(self, draft_dir: Path, meta: dict) -> list:
         return []
+
+    # telling the person what to do next (API 1.2)
+    def next_step(self, project) -> dict | None:
+        return None
+
+    def draft_next_step(self, draft_dir: Path, meta: dict) -> dict | None:
+        return None
 
 
 # ---------------------------------------------------------------------- loading

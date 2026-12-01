@@ -1,11 +1,19 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { useEffect } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useApi } from "../hooks";
 
 export function Sidebar() {
-  const { data: projects } = useApi<any[]>("/api/projects", 5000);
-  const { data: jobs } = useApi<any[]>("/api/jobs", 3000);
-  const { data: drafts } = useApi<any[]>("/api/drafts", 8000);
+  const { data: projects, reload: reloadProjects } = useApi<any[]>("/api/projects", 5000);
+  const { data: jobs, reload: reloadJobs } = useApi<any[]>("/api/jobs", 3000);
+  const { data: drafts, reload: reloadDrafts } = useApi<any[]>("/api/drafts", 3000);
   const navigate = useNavigate();
+  const location = useLocation();
+  // Refresh on every page change too, so the menu never shows a state that has moved on.
+  useEffect(() => {
+    reloadProjects();
+    reloadJobs();
+    reloadDrafts();
+  }, [location.pathname, reloadProjects, reloadJobs, reloadDrafts]);
   const running = (jobs || []).filter((j) => j.status === "running").length;
   const openDrafts = (drafts || []).filter((d) => !d.saved);
   return (
@@ -48,7 +56,7 @@ export function Sidebar() {
                   {d.name}
                   {d.mode === "batch" ? " (new batch)" : ""}
                 </span>
-                <span className="count">{d.status === "drafting" ? "drafting" : d.ready ? "ready" : "check"}</span>
+                <span className="count">{d.label || (d.status === "drafting" ? "drafting" : d.ready ? "ready" : "check")}</span>
               </NavLink>
             ))}
           </>

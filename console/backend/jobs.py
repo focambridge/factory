@@ -2,6 +2,10 @@
 
 Each job runs in a thread, keeps its output lines, and can be polled by the
 front end. Only one batch run per project runs at a time.
+
+Every job says how long it usually takes (expect, expect_max in seconds), what
+happens when it finishes (then), and when it gives up by itself (limit), so the
+console can always tell the person what is going on (see console/README.md).
 """
 from __future__ import annotations
 
@@ -22,6 +26,9 @@ from .factory import BadRequest, FACTORY_ROOT, proj
 EXIT_MEANING = {0: "completed", 1: "stopped: rejected by the gate or a ticket failed",
                 2: "paused for your approval", 3: "error"}
 
+RUN_THEN = ("You can leave this page: the run carries on. When it stops, the batch page says what to do next: "
+            "review a ticket that asks for it, fix one that failed, or look at the finished work and merge it.")
+
 _ids = itertools.count(1)
 _lock = threading.Lock()
 _jobs: dict = {}
@@ -40,6 +47,10 @@ class Job:
     exit_code: int | None = None
     result: dict = field(default_factory=dict)
     meta: dict = field(default_factory=dict)
+    expect: str = ""          # "usually 2 to 6 minutes"
+    expect_max: int = 0       # seconds; past this the console says it is taking longer than usual
+    then: str = ""            # what happens when it finishes, and what the person does next
+    limit: str = ""           # when it gives up by itself
 
     def log(self, text: str) -> None:
         for line in str(text).splitlines() or [""]:
@@ -52,6 +63,7 @@ class Job:
             "exit_code": self.exit_code, "exit_meaning": EXIT_MEANING.get(self.exit_code) if self.kind in
             ("run", "resume") else None,
             "lines": self.lines[since:], "line_count": len(self.lines), "result": self.result, "meta": self.meta,
+            "expect": self.expect, "expect_max": self.expect_max, "then": self.then, "limit": self.limit,
         }
 
 
@@ -62,19 +74,47 @@ def get(job_id: str) -> Job:
     return job
 
 
+def running(draft_id: str | None = None, project: str | None = None) -> list:
+    """Jobs still running, newest first: for one draft, or for one project (including
+    drafts for it), or all."""
+    out = []
+    for j in sorted(_jobs.values(), key=lambda j: j.started, reverse=True):
+        if j.status != "running":
+            continue
+        if draft_id is not None and j.meta.get("draft_id") != draft_id:
+            continue
+        if project is not None and project not in (j.project, j.meta.get("name")):
+            continue
+        out.append(j)
+    return out
+
+
+def last_failure(draft_id: str) -> str | None:
+    """Why the latest job for a draft failed (its ERROR line), if it did."""
+    for j in sorted(_jobs.values(), key=lambda j: j.started, reverse=True):
+        if j.meta.get("draft_id") == draft_id:
+            if j.status != "failed":
+                return None
+            errors = [line for line in j.lines if line.startswith("ERROR:")]
+            return errors[-1][len("ERROR:"):].strip() if errors else "it stopped without saying why"
+    return None
+
+
 def recent(limit: int = 30) -> list:
     return [j.view(len(j.lines)) | {"lines": j.lines[-3:]} for j in
             sorted(_jobs.values(), key=lambda j: j.started, reverse=True)[:limit]]
 
 
-def _start(kind: str, title: str, project: str | None, work: Callable[[Job], None], meta: dict | None = None) -> Job:
+def _start(kind: str, title: str, project: str | None, work: Callable[[Job], None], meta: dict | None = None,
+           expect: str = "", expect_max: int = 0, then: str = "", limit: str = "") -> Job:
     with _lock:
         if kind in ("run", "resume") and project:
             busy = [j for j in _jobs.values() if j.project == project and j.kind in ("run", "resume")
                     and j.status == "running"]
             if busy:
                 raise BadRequest(f"a batch is already running for {project} (job {busy[0].id})")
-        job = Job(id=str(next(_ids)), kind=kind, title=title, project=project, meta=meta or {})
+        job = Job(id=str(next(_ids)), kind=kind, title=title, project=project, meta=meta or {},
+                  expect=expect, expect_max=expect_max, then=then, limit=limit)
         _jobs[job.id] = job
 
     def target():
@@ -114,9 +154,10 @@ def start_run(name: str, unit: str, batch: str, builder: str | None, auth: str |
         cmd += ["--builder", builder]
     if auth:
         cmd += ["--auth", auth]
-    return _start("run", f"Run {unit}/{batch}", name,
+    return _start("run", f"Build {unit}/{batch}", name,
                   lambda job: _finish_run(job, _stream(job, cmd, FACTORY_ROOT)),
-                  {"unit": unit, "batch": batch, "builder": builder, "auth": auth})
+                  {"unit": unit, "batch": batch, "builder": builder, "auth": auth,
+                   "total": fx.unbuilt_tickets(project, d)}, **_run_timing(project, d, builder))
 
 
 def start_resume(name: str, unit: str, batch: str, run_id: str, approve: list, builder: str | None,
@@ -130,9 +171,24 @@ def start_resume(name: str, unit: str, batch: str, run_id: str, approve: list, b
         cmd += ["--builder", builder]
     if auth:
         cmd += ["--auth", auth]
-    title = f"Resume {unit}/{batch}" + (f", approving {', '.join(approve)}" if approve else "")
+    title = f"Continue {unit}/{batch}" + (f", approving {', '.join(approve)}" if approve else "")
     return _start("resume", title, name, lambda job: _finish_run(job, _stream(job, cmd, FACTORY_ROOT)),
-                  {"unit": unit, "batch": batch, "run_id": run_id, "approve": approve})
+                  {"unit": unit, "batch": batch, "run_id": run_id, "approve": approve,
+                   "total": fx.unbuilt_tickets(project, d)}, **_run_timing(project, d, builder))
+
+
+def _run_timing(project, batch: Path, builder: str | None) -> dict:
+    """expect/then/limit for a run of a batch."""
+    if builder in ("fixture", "noop"):
+        return {"expect": "a few seconds (test builder)", "expect_max": 60, "then": RUN_THEN}
+    est = fx.build_estimate(project, fx.unbuilt_tickets(project, batch))
+    claude = fx.config().get("builder", {}).get("claude", {})
+    per_attempt = int(claude.get("timeout_seconds") or 1200) // 60
+    attempts = int(fx.config().get("runner", {}).get("max_attempts") or 3)
+    return {"expect": est["text"] + ". A ticket that fails its checks is tried again, which adds time",
+            "expect_max": est["max_seconds"], "then": RUN_THEN,
+            "limit": f"Each attempt gives up after {per_attempt} minutes, and a ticket after {attempts} attempts; "
+                     "the run then stops and says why."}
 
 
 def _finish_run(job: Job, code: int) -> None:
@@ -156,7 +212,9 @@ def start_report(name: str, run_id: str, claude: bool = True) -> Job:
         if code != 0:
             job.status = "failed"
 
-    return _start("report", f"Report card for {run_id}", name, work, {"run_id": run_id})
+    return _start("report", f"Report card for {run_id}", name, work, {"run_id": run_id},
+                  expect="usually 1 to 3 minutes" if claude else "a few seconds", expect_max=180 if claude else 30,
+                  then="When it finishes, the button to open the report card (PDF) appears here.")
 
 
 # --------------------------------------------------------------- git work
@@ -176,7 +234,9 @@ def start_merge(name: str, branch: str) -> Job:
         else:
             job.log("Merged. The tickets on this branch now count as done.")
 
-    return _start("merge", f"Merge {branch}", name, work, {"branch": branch})
+    return _start("merge", f"Merge {branch}", name, work, {"branch": branch}, expect="a few seconds",
+                  expect_max=30, then="When it finishes, the tickets on this branch count as done, and the page "
+                  "shows the next step.")
 
 
 def start_setup(name: str) -> Job:
@@ -196,7 +256,8 @@ def start_setup(name: str) -> Job:
             return
         create_workspace(project, job)
 
-    return _start("setup", f"Create the repository for {name}", name, work)
+    return _start("setup", f"Create the repository for {name}", name, work, expect="a few seconds",
+                  expect_max=30, then="When it finishes, the page shows the next step: building the first batch.")
 
 
 def create_workspace(project: proj.Project, job: Job) -> None:
@@ -219,10 +280,11 @@ def create_workspace(project: proj.Project, job: Job) -> None:
     job.log(f"Repository created at {ws}")
 
 
-def start_callable(kind: str, title: str, project: str | None, fn: Callable[[Job], dict], meta=None) -> Job:
+def start_callable(kind: str, title: str, project: str | None, fn: Callable[[Job], dict], meta=None,
+                   expect: str = "", expect_max: int = 0, then: str = "", limit: str = "") -> Job:
     def work(job: Job):
         job.result = fn(job) or {}
-    return _start(kind, title, project, work, meta)
+    return _start(kind, title, project, work, meta, expect=expect, expect_max=expect_max, then=then, limit=limit)
 
 
 def open_path(path: str) -> dict:

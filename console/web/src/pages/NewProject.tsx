@@ -16,7 +16,15 @@ export function NewProjectPage() {
   const [err, setErr] = useState<string | null>(null);
   const options = (config?.modules || []).filter((m: any) => m.new_project && !m.error);
   const [job, setJob] = useState<string | null>(null);
+  const [stopped, setStopped] = useState(false);
   const nameOk = NAME.test(name);
+  const descLength = desc.trim().length;
+  const descOk = descLength >= 30;
+  // Say why the Draft button is grey, so no one is left guessing.
+  const todo = [
+    !name ? "give the project a name" : !nameOk ? "fix the project name (letters, digits, _ and - only; no spaces)" : null,
+    !descOk ? `describe what it should do in at least 30 characters (${descLength} so far)` : null,
+  ].filter(Boolean);
   return (
     <div>
       <Crumbs items={[["Projects", "/"], ["New project", null]]} />
@@ -33,13 +41,25 @@ export function NewProjectPage() {
         <div className="card">
           <h2>Drafting {name}</h2>
           <p className="card-sub">
-            Claude is planning the project and writing the tickets. This usually takes 2 to 6 minutes. You can leave
-            this page; the draft will appear under Drafts to review in the menu.
+            You can leave this page: the draft carries on, and appears under Drafts to review in the menu.
           </p>
           <JobPanel
             jobId={job}
-            onDone={(j) => j.result?.draft_id && navigate(`/drafts/${encodeURIComponent(j.result.draft_id)}`)}
+            onDone={(j) => (j.status === "succeeded" && j.result?.draft_id
+              ? navigate(`/drafts/${encodeURIComponent(j.result.draft_id)}`) : setStopped(true))}
           />
+          {stopped && (
+            <Note tone="bad">
+              <b>Drafting stopped before Claude finished.</b> The last lines of the log above say why. Your name and
+              description are kept: press the button to try again. If it keeps happening, check that the{" "}
+              <code>claude</code> command works in Terminal (run it and sign in).
+              <div style={{ marginTop: 8 }}>
+                <button className="btn btn-primary" onClick={() => { setJob(null); setStopped(false); }}>
+                  Back to the form to try again
+                </button>
+              </div>
+            </Note>
+          )}
         </div>
       ) : (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) 320px" }}>
@@ -48,7 +68,7 @@ export function NewProjectPage() {
               <span>Project name</span>
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. D501_Quiz_Builder" />
               <small>
-                Starts with a letter; letters, digits, _ and - only. It names the project here and its code folder.
+                Starts with a letter; letters, digits, _ and - only (no spaces). It names the project here and its code folder.
                 {name && !nameOk && <span style={{ color: "var(--bad)" }}> This name is not allowed.</span>}
               </small>
             </label>
@@ -56,7 +76,7 @@ export function NewProjectPage() {
               <span>What should it do?</span>
               <textarea rows={12} value={desc} onChange={(e) => setDesc(e.target.value)}
                 placeholder="Describe it as you would to a developer: what it is for, who uses it, what they do with it, what it should produce, and any technology you want (for example React, or a Python command-line tool)." />
-              <small>{desc.trim().length < 30 ? "A sentence or two at least." : `${desc.trim().split(/\s+/).length} words`}</small>
+              <small>{!descOk ? "A sentence or two at least." : `${desc.trim().split(/\s+/).length} words`}</small>
             </label>
             {options.length > 0 && (
               <div className="field" style={{ marginBottom: 14 }}>
@@ -81,11 +101,16 @@ export function NewProjectPage() {
             <ErrorNote error={err} />
             <button
               className="btn btn-primary"
-              disabled={!nameOk || desc.trim().length < 30}
+              disabled={!nameOk || !descOk}
               onClick={() => api.post("/api/drafts", { name, description: desc, modules: chosen }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
             >
               {options.find((m: any) => chosen.includes(m.name) && m.new_project.button)?.new_project.button || "Draft the project with Claude"}
             </button>
+            {todo.length > 0 && (
+              <small className="muted" style={{ display: "block", marginTop: 8 }}>
+                To draft, {todo.join(" and ")}.
+              </small>
+            )}
           </div>
           <div className="card">
             <h3>Tips for a good description</h3>

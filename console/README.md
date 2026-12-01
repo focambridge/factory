@@ -16,6 +16,45 @@ Stop it with Ctrl+C in the Terminal window.
 
 Options: `--port 9000` to use another port, `--no-browser` to not open a window.
 
+## The rule for every screen
+
+Every screen, in every state, answers three questions:
+
+1. **What is happening now?** If work is running in the background, the screen
+   shows it: what it is, how far it has got, and its log.
+2. **How long will it take?** Every action and every background job says how
+   long it usually takes ("a few seconds", "usually 2 to 6 minutes", or a build
+   estimate from this computer's own earlier runs), says when it is taking longer
+   than usual, and says when it gives up by itself.
+3. **What should I do next, and how?** The screen names the next step and the
+   button that does it, says what happens after that, and never offers a
+   button that would do harm at that moment (Save while Claude is still
+   writing, say). A greyed-out button always says why it is grey.
+
+How the console keeps it:
+
+- **The next-step banner** at the top of every project page and draft page.
+  `console/backend/nextstep.py` works out the one thing to do next (or what is
+  running), with its button and how long it takes; `NextStep.tsx` draws it.
+  The project page refreshes it every few seconds, and the home page shows each
+  project's next step on its card.
+- **Jobs say how long they take.** Every background job carries `expect` (how
+  long it usually takes), `expect_max` (seconds; past it the panel says it is
+  taking longer than usual), `then` (what happens when it finishes and what to
+  do then) and `limit` (when it gives up). `JobPanel.tsx` shows all of them,
+  and for a build, which ticket it is on ("ticket 2 of 5").
+- **Build estimates come from history**: `factory.build_estimate` times this
+  computer's earlier Claude runs (minutes per ticket attempt), falling back to
+  2 to 5 minutes a ticket.
+- **The backend refuses what the screen would not offer**: a draft cannot be
+  saved while Claude is still writing it, or while it has no tickets.
+- **Modules follow the rule too**: a module's layer says what it needs next
+  through `next_step` and `draft_next_step`, and its jobs say how long they
+  take (module API 1.2, see `core/modules.py`).
+
+When you add or change a screen, check each of its states against the three
+questions; when you add a background job, give it `expect`, `then` and `limit`.
+
 ## What it does
 
 - **Projects**: every project in `projects/`, with its units, batches and tickets.
@@ -50,7 +89,8 @@ mix the console and the terminal freely.
 console/server.py            start command
 console/backend/             Python API (standard library HTTP server)
   factory.py                 reads projects, tickets, runs, artifacts; edits files
-  jobs.py                    background jobs: runs, resumes, merges, repository set-up
+  jobs.py                    background jobs: runs, resumes, merges, repository set-up; each says how long it takes
+  nextstep.py                what to do next on a project or draft (the banner at the top of those pages)
   drafts.py                  Claude drafting of projects and batches
   planning_guide.md          the rules Claude follows when drafting
   http.py                    routes, including the routes modules add

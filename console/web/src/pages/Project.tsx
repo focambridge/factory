@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, projectPath, workspaceFileUrl } from "../api";
-import { useApi } from "../hooks";
+import { useApi, useJob } from "../hooks";
 import { KIND } from "../explain";
 import { JobPanel } from "../components/JobPanel";
 import { FileViewer } from "../components/FileViewer";
 import { ModuleTab } from "../components/ModuleBlocks";
+import { NextStep } from "../components/NextStep";
 import { ReportLink } from "../components/ReportCard";
 import {
   Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, money, Note, PathRow, RunChip, StatusChip, useToast, when,
@@ -22,7 +23,10 @@ const TABS: [string, string][] = [
 export function ProjectPage() {
   const { project = "", tab = "" } = useParams();
   const { data: p, error, reload } = useApi<any>(projectPath(project));
+  // The next step is refreshed every few seconds, so work finishing elsewhere shows up here.
+  const { data: next, reload: reloadNext } = useApi<any>(`${projectPath(project)}/next`, 5000);
   const base = `/p/${encodeURIComponent(project)}`;
+  const refresh = () => { reload(); reloadNext(); };
   if (error) return <ErrorNote error={error} />;
   if (!p) return <Loading />;
   return (
@@ -38,7 +42,7 @@ export function ProjectPage() {
           {p.last_run && <RunChip status={p.last_run.status} />}
         </div>
       </div>
-      {!p.workspace_ready && <SetupCard p={p} onDone={reload} />}
+      <NextStep step={next || p.next_step} onChanged={refresh} />
       <nav className="tabs">
         {[...TABS.slice(0, 2), ...(p.module_tabs || []).map((m: any) => [`m-${m.module}`, m.label]), ...TABS.slice(2)].map(([t, label]) => (
           <NavLink key={t} to={t ? `${base}/${t}` : base} end className={() => (tab === t ? "active" : "")}>
@@ -46,46 +50,12 @@ export function ProjectPage() {
           </NavLink>
         ))}
       </nav>
-      {tab.startsWith("m-") && <ModuleTab project={p.name} module={tab.slice(2)} />}
+      {tab.startsWith("m-") && <ModuleTab project={p.name} module={tab.slice(2)} onChanged={refresh} />}
       {tab === "" && <Overview p={p} />}
-      {tab === "tickets" && <Tickets p={p} reload={reload} />}
+      {tab === "tickets" && <Tickets p={p} reload={refresh} />}
       {tab === "runs" && <Runs p={p} />}
-      {tab === "outputs" && <Outputs p={p} />}
+      {tab === "outputs" && <Outputs p={p} onChanged={refresh} />}
       {tab === "settings" && <Settings p={p} reload={reload} />}
-    </div>
-  );
-}
-
-function SetupCard({ p, onDone }: { p: any; onDone: () => void }) {
-  const [job, setJob] = useState<string | null>(null);
-  const toast = useToast();
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <div className="card" style={{ borderColor: "#f3d79f" }}>
-      <h2>Create the project's repository</h2>
-      <p className="card-sub">
-        The code for this project will live in its own git repository at <code>{p.workspace}</code>. It does not exist
-        yet, so nothing can be built. Creating it takes a second{p.has_seed ? " and copies in the project's starting files" : ""}.
-      </p>
-      <ErrorNote error={err} />
-      {!job ? (
-        <button
-          className="btn btn-primary"
-          onClick={() => api.post(`${projectPath(p.name)}/setup`).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
-        >
-          Create repository
-        </button>
-      ) : (
-        <JobPanel
-          jobId={job}
-          onDone={(j) => {
-            if (j.status === "succeeded") {
-              toast("Repository created");
-              setTimeout(onDone, 300);
-            }
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -148,21 +118,34 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const base = `/p/${encodeURIComponent(p.name)}`;
-  const [drafting, setDrafting] = useState(false);
+  const [params] = useSearchParams();
+  const noTickets = p.units.every((u: any) => u.batches.every((b: any) => b.tickets.length === 0));
+  const [drafting, setDrafting] = useState(params.get("draft") === "1" || noTickets);
   const [desc, setDesc] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [job, setJob] = useState<string | null>(null);
+  // The banner at the top shows the draft's progress; here we only act when it stops.
+  useJob(job, (j) => {
+    if (j.status === "succeeded" && j.result?.draft_id) return navigate(`/drafts/${encodeURIComponent(j.result.draft_id)}`);
+    setJob(null);
+    setErr(`Drafting stopped before Claude finished: ${(j.lines || []).filter((l: string) => l.startsWith("ERROR:")).pop()?.slice(7) || "see Activity for its log"}. Press Draft it to try again.`);
+    reload();
+  });
   return (
     <div>
       <Explain title="How to read this page">
         Tickets are grouped by unit and batch, in the order the factory builds them. Click a ticket to read it in
         plain English, see its checks and evidence, or edit it. Open a batch to check it with the gate and build it.
       </Explain>
+      {noTickets && (
+        <Note tone="warn">
+          <b>No tickets yet, so there is nothing to build.</b> Describe what to build first in the box below and press
+          Draft it: Claude drafts a batch of small, testable tickets (usually 2 to 6 minutes), and you review it before
+          anything is added.
+        </Note>
+      )}
       {p.units.map((u: any) => (
         <div key={u.name}>
-          {u.batches.length === 0 && (
-            <div className="card"><div className="empty">No batches in {u.label} yet.</div></div>
-          )}
           {u.batches.map((b: any) => {
             const merged = b.tickets.filter((t: any) => t.status === "merged").length;
             return (
@@ -217,10 +200,11 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
         </div>
       ))}
       <div className="card">
-        <h2>Add more work</h2>
+        <h2>{noTickets ? "Draft the first tickets" : "Add more work"}</h2>
         <p className="card-sub">
-          Describe what you want next and Claude drafts a new batch of tickets for this project, which you review before
-          it is added. Or start an empty batch and write tickets yourself.
+          Describe what you want {noTickets ? "built first" : "next"} and Claude drafts a batch of tickets for this
+          project (usually 2 to 6 minutes), which you review before it is added. Or start an empty batch and write
+          tickets yourself.
         </p>
         {!drafting ? (
           <div className="row">
@@ -241,11 +225,10 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
             ))}
           </div>
         ) : job ? (
-          <JobPanel
-            jobId={job}
-            hint="Claude is reading the project and drafting tickets. This usually takes 2 to 6 minutes."
-            onDone={(j) => j.result?.draft_id && navigate(`/drafts/${encodeURIComponent(j.result.draft_id)}`)}
-          />
+          <Note tone="info">
+            Claude is drafting the batch. Its progress, and how long it usually takes, are shown at the top of this
+            page. When it finishes, the draft opens for you to review.
+          </Note>
         ) : (
           <div>
             <label className="field">
@@ -259,13 +242,20 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
                 className="btn btn-primary"
                 disabled={desc.trim().length < 30}
                 onClick={() =>
-                  api.post(`${projectPath(p.name)}/draft-batch`, { description: desc }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))
+                  api.post(`${projectPath(p.name)}/draft-batch`, { description: desc })
+                    .then((j) => { setJob(j.id); reload(); window.scrollTo({ top: 0, behavior: "smooth" }); })
+                    .catch((e) => setErr(e.message))
                 }
               >
                 Draft it
               </button>
               <button className="btn btn-ghost" onClick={() => setDrafting(false)}>Cancel</button>
             </div>
+            {desc.trim().length < 30 && (
+              <small className="muted" style={{ display: "block", marginTop: 8 }}>
+                To draft, describe the batch in at least 30 characters ({desc.trim().length} so far).
+              </small>
+            )}
           </div>
         )}
       </div>
@@ -275,7 +265,15 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
 
 function Runs({ p }: { p: any }) {
   const base = `/p/${encodeURIComponent(p.name)}`;
-  if (!p.runs.length) return <div className="card"><div className="empty">This project has not been run yet.</div></div>;
+  if (!p.runs.length)
+    return (
+      <div className="card">
+        <div className="empty">
+          Nothing has been built yet. To build, open a batch on the <Link to={`${base}/tickets`}>Tickets</Link> tab and
+          press Build this batch. The step at the top of this page says what to do first.
+        </div>
+      </div>
+    );
   return (
     <div className="card">
       <Explain title="What is a run?">
@@ -319,7 +317,7 @@ function Runs({ p }: { p: any }) {
   );
 }
 
-function Outputs({ p }: { p: any }) {
+function Outputs({ p, onChanged }: { p: any; onChanged: () => void }) {
   const { data: ws, reload } = useApi<any>(`${projectPath(p.name)}/workspace`);
   const [folder, setFolder] = useState("");
   const { data: listing, error: listErr } = useApi<any>(
@@ -366,7 +364,7 @@ function Outputs({ p }: { p: any }) {
             ))
           )}
           <ErrorNote error={err} />
-          {mergeJob && <JobPanel jobId={mergeJob} onDone={() => { reload(); setMergeJob(null); }} />}
+          {mergeJob && <JobPanel jobId={mergeJob} onDone={() => { reload(); setMergeJob(null); onChanged(); }} />}
           {ws.dirty && <Note tone="warn">The repository has uncommitted changes. Merging may fail until they are committed or removed.</Note>}
         </div>
       )}

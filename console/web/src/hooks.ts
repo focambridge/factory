@@ -44,6 +44,13 @@ export interface Job {
   line_count: number;
   result: any;
   meta: any;
+  /** How long it usually takes, in words; past expect_max seconds it is taking longer than usual. */
+  expect?: string;
+  expect_max?: number;
+  /** What happens when it finishes, and what to do then. */
+  then?: string;
+  /** When it gives up by itself. */
+  limit?: string;
 }
 
 /** Follow a background job until it finishes, collecting its output lines. */

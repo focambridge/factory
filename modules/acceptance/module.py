@@ -144,3 +144,11 @@ class AcceptanceModule(modules.FactoryModule):
     def draft_blocks(self, draft_dir, meta: dict) -> list:
         from . import console
         return console.draft_blocks(self, draft_dir, meta)
+
+    def next_step(self, project) -> dict | None:
+        from . import console
+        return console.next_step(self, project)
+
+    def draft_next_step(self, draft_dir, meta: dict) -> dict | None:
+        from . import console
+        return console.draft_next_step(self, draft_dir, meta)

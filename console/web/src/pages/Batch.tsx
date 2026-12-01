@@ -24,6 +24,12 @@ export function BatchPage() {
   const base = `/p/${encodeURIComponent(project)}`;
   const here = `${base}/u/${encodeURIComponent(unit)}/b/${encodeURIComponent(batch)}`;
 
+  // Keep a test builder (fixture, noop) when approving or re-running a run that used one.
+  useEffect(() => {
+    const kind = String(b?.latest_run?.builder || "").split(" ")[0];
+    if (!builder && (kind === "fixture" || kind === "noop")) setBuilder(kind);
+  }, [b?.latest_run?.run_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Re-attach to a run that is already going (e.g. after a page reload).
   useEffect(() => {
     api.get<any[]>("/api/jobs").then((jobs) => {
@@ -37,11 +43,13 @@ export function BatchPage() {
 
   const run = b.latest_run;
   const opts = { builder: builder || undefined, auth: auth || undefined };
+  // The card at the top always says what is happening and what to do next: show it when that changes.
+  const toTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
   const start = () =>
-    api.post(`${path}/run`, opts).then((j) => { setErr(null); setJobId(j.id); }).catch((e) => setErr(e.message));
+    api.post(`${path}/run`, opts).then((j) => { setErr(null); setJobId(j.id); toTop(); }).catch((e) => setErr(e.message));
   const resume = (approve: string[]) =>
-    api.post(`${path}/resume`, { run_id: run.run_id, approve, ...opts }).then((j) => setJobId(j.id)).catch((e) => setErr(e.message));
-  const done = (_j: Job) => { reload(); reloadWs(); };
+    api.post(`${path}/resume`, { run_id: run.run_id, approve, ...opts }).then((j) => { setJobId(j.id); toTop(); }).catch((e) => setErr(e.message));
+  const done = (_j: Job) => { reload(); reloadWs(); toTop(); };
   const branchUnmerged = run?.branch && (ws?.unmerged_branches || []).includes(run.branch);
   const awaiting = b.tickets.find((t: any) => t.status === "awaiting_approval" && t.run_id === run?.run_id);
   const failed = run?.status === "failed" ? b.tickets.find((t: any) => t.status === "failed") : null;
@@ -84,9 +92,7 @@ export function BatchPage() {
         {running ? (
           <>
             <h2>Building</h2>
-            <p className="card-sub">
-              You can leave this page; the run carries on. Ticket statuses below update as each one finishes.
-            </p>
+            <p className="card-sub">Ticket statuses below update as each one finishes.</p>
             <JobPanel jobId={jobId} onDone={(j) => { done(j); setJobId(null); }} />
           </>
         ) : !b.workspace_ready ? (
@@ -101,7 +107,7 @@ export function BatchPage() {
           <Failure b={b} t={failed} project={project} unit={unit} batch={batch} here={here}
             branchUnmerged={branchUnmerged} run={run} onRetry={start} onMerged={done} options={options} />
         ) : run?.status === "completed" && branchUnmerged ? (
-          <MergeCard project={project} branch={run.branch} onDone={done} />
+          <MergeCard project={project} branch={run.branch} onDone={done} base={base} />
         ) : b.gate.verdict !== "READY" ? (
           <>
             <h2>Fix the tickets before building</h2>
@@ -110,8 +116,14 @@ export function BatchPage() {
         ) : b.tickets.every((t: any) => t.status === "merged") ? (
           <>
             <h2>All done</h2>
-            <p className="card-sub">Every ticket in this batch is built and merged. See the results on the project's Outputs tab.</p>
-            <Link className="btn" to={`${base}/outputs`}>Go to outputs</Link>
+            <p className="card-sub">
+              Every ticket in this batch is built and merged into main. See the result on the project's Outputs tab, or
+              add more work: describe it and Claude drafts a new batch for you to review (usually 2 to 6 minutes).
+            </p>
+            <div className="row">
+              <Link className="btn btn-primary" to={`${base}/outputs`}>See the outputs</Link>
+              <Link className="btn" to={`${base}/tickets?draft=1`}>Add more work</Link>
+            </div>
           </>
         ) : (
           <>
@@ -120,6 +132,12 @@ export function BatchPage() {
               Claude builds each ticket in order on a separate copy of the code, and the factory checks every one with
               its tests. Tickets already merged are skipped.
               {b.tickets.some((t: any) => t.approval) && " The run pauses for your review where a ticket asks for it."}
+            </p>
+            <p className="small">
+              <b>How long:</b> {b.estimate?.text}. You can leave the page while it works.
+              <br />
+              <b>Then:</b> when it stops, this card says what to do next: review a ticket, fix one that failed, or look
+              at the work and merge it.
             </p>
             {options}
             <button className="btn btn-primary" onClick={start}>Build this batch</button>
@@ -230,15 +248,23 @@ function Approval({ b, t, run, project, here, onApprove, options }: any) {
         <button className="btn btn-good" onClick={onApprove}>Approve and continue the batch</button>
         <span className="small muted">Not happy? Leave it paused, edit the next tickets, or ask for help. Nothing is merged until you merge.</span>
       </div>
+      {b.estimate?.tickets > 1 && (
+        <p className="small" style={{ marginTop: 8 }}>
+          <b>How long:</b> continuing builds the rest of the batch: {b.estimate.text}.
+        </p>
+      )}
     </div>
   );
 }
 
-function Failure({ t, project, unit, batch, here, branchUnmerged, run, onRetry, onMerged, options }: any) {
+function Failure({ b, t, project, unit, batch, here, branchUnmerged, run, onRetry, onMerged, options }: any) {
   const { data: detail } = useApi<any>(`${batchPath(project, unit, batch)}/tickets/${encodeURIComponent(t.file)}`);
   const attempts = detail?.artifact?.attempts || [];
   const last = attempts[attempts.length - 1];
   const builtBefore = run.tickets.filter((x: any) => x.status === "done").map((x: any) => x.id);
+  // Claude could not sign in: nothing is wrong with the ticket.
+  const signIn = /authenticat|not logged in|please log ?in|\/login|invalid api key|credit balance/i.test(
+    `${last?.message || ""} ${last?.summary || ""}`);
   return (
     <div>
       <h2>The run stopped at {t.id}</h2>
@@ -258,6 +284,12 @@ function Failure({ t, project, unit, batch, here, branchUnmerged, run, onRetry, 
             ...last.criteria.filter((c: any) => c.status === "fail").map((c: any) => c.id)].join("; ") || "see the report"}
         </div>
       )}
+      {signIn && (
+        <Note tone="bad">
+          <b>Claude could not sign in, so nothing was built.</b> The ticket itself is fine. In Terminal, run{" "}
+          <code>claude</code> and log in (or check your API key, if you build with one). Then press Run again below.
+        </Note>
+      )}
       <ol className="clean small">
         {builtBefore.length > 0 && branchUnmerged && (
           <li>
@@ -265,14 +297,21 @@ function Failure({ t, project, unit, batch, here, branchUnmerged, run, onRetry, 
             <div style={{ margin: "6px 0" }}><MergeButton project={project} branch={run.branch} onDone={onMerged} /></div>
           </li>
         )}
-        <li>
-          Fix the ticket: often a file it needs is missing from "Files it may change", or a check is too strict.{" "}
-          <Link to={`${here}/t/${encodeURIComponent(t.file)}?edit=1`}>Edit {t.id}</Link>
-        </li>
+        {signIn ? (
+          <li>Sign in to Claude: run <code>claude</code> in Terminal and log in.</li>
+        ) : (
+          <li>
+            Fix the ticket: often a file it needs is missing from "Files it may change", or a check is too strict.{" "}
+            <Link to={`${here}/t/${encodeURIComponent(t.file)}?edit=1`}>Edit {t.id}</Link>
+          </li>
+        )}
         <li>Run the batch again.</li>
       </ol>
       {options}
-      <button className="btn btn-primary" onClick={onRetry}>Run again</button>
+      <div className="row">
+        <button className="btn btn-primary" onClick={onRetry}>Run again</button>
+        {b.estimate && <span className="small muted">How long: {b.estimate.text}.</span>}
+      </div>
     </div>
   );
 }
@@ -291,13 +330,17 @@ function MergeButton({ project, branch, onDone }: { project: string; branch: str
   );
 }
 
-function MergeCard({ project, branch, onDone }: { project: string; branch: string; onDone: (j: Job) => void }) {
+function MergeCard({ project, branch, onDone, base }: { project: string; branch: string; onDone: (j: Job) => void; base: string }) {
   return (
     <div>
-      <h2>Built: review and merge</h2>
+      <h2>Built: look at it, then merge</h2>
       <p className="card-sub">
-        Every ticket passed. The work is on the branch <code>{branch}</code>. Look at the result (each ticket's report and
-        changes, or the code on the Outputs tab), then merge it into main. Merged tickets count as done.
+        Every ticket passed its checks. The work is on the branch <code>{branch}</code>, not yet in main. Look at the
+        result: the report card below, each ticket's report (click a ticket), or the code on the{" "}
+        <Link to={`${base}/outputs`}>Outputs</Link> tab. Then merge it into main: merged tickets count as done.
+      </p>
+      <p className="small">
+        <b>How long:</b> merging takes a few seconds. <b>Then:</b> the project page shows the next step.
       </p>
       <MergeButton project={project} branch={branch} onDone={onDone} />
     </div>

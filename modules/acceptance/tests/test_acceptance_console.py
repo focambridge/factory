@@ -64,11 +64,25 @@ def test_spec_first_draft(console):
     assert "modules: [acceptance]" in (root / "work" / "drafts" / draft_id / "project.yaml").read_text()
     approve = actions(d["module_blocks"][0]["blocks"])[0]
     assert approve["label"] == "Approve the spec and draft the tickets" and not approve["disabled"]
+    # The banner at the top says it is step 1 of 2, with the same Approve button, and how long the tickets take.
+    step = d["next_step"]
+    assert step["chip"] == "Step 1 of 2" and step["title"].startswith("Step 1 of 2: read the acceptance spec")
+    assert step["actions"][0]["path"] == approve["path"] and "2 to 6 minutes" in step["expect"]
+    _, drafts = call(base, "GET", "/api/drafts")
+    assert next(x for x in drafts if x["id"] == draft_id)["label"] == "step 1 of 2"
+    # There are no tickets yet, so the draft cannot be saved: the project would have nothing to build.
+    status, refused = call(base, "POST", f"/api/drafts/{draft_id}/save")
+    assert status == 400 and "no tickets yet" in refused["error"]
     # Step 2: approve; Claude drafts the tickets; the approved spec stays as it was.
-    job = wait(base, call(base, "POST", approve["path"])[1]["id"])
+    started = call(base, "POST", approve["path"])[1]
+    assert started["expect"] == "usually 2 to 6 minutes" and "step 2 of 2" in started["then"]
+    assert "gives up" in started["limit"]
+    job = wait(base, started["id"])
     assert job["status"] == "succeeded", job["lines"]
     _, d = call(base, "GET", f"/api/drafts/{draft_id}")
     assert d["stage"] == "tickets" and d["rejected"] == []
+    assert d["next_step"]["title"] == "Step 2 of 2: review the tickets below, then save"
+    assert d["next_step"]["chip"] == "Step 2 of 2"
     settings = (root / "work" / "drafts" / draft_id / "acceptance" / "acceptance.yaml").read_text()
     assert "status: approved" in settings and "tdd: strict" in settings
     assert d["check"]["ready"] is True, d["check"]
@@ -105,6 +119,20 @@ def test_retrofit_existing_project(console):
     assert any("not covered by any ticket yet: F1-S1, R1" in w for w in project["check"]["warnings"])
     _, view = call(base, "GET", "/api/projects/calc/modules/acceptance")
     assert "Draft tickets for the 2 uncovered item(s)" in [a["label"] for a in actions(view["blocks"])]
+    # The project's next step: its repository first, then building its ticket. With no tickets left
+    # to build, the banner offers to draft the tickets the spec still needs.
+    _, step = call(base, "GET", "/api/projects/calc/next")
+    assert step["title"] == "Create the project's repository"
+    assert wait(base, call(base, "POST", "/api/projects/calc/setup")[1]["id"])["status"] == "succeeded"
+    _, step = call(base, "GET", "/api/projects/calc/next")
+    assert step["title"] == "Build calc/batch-1"
+    ticket_file = root / "projects" / "calc" / "services" / "calc" / "tickets" / "batch-1" / "001-subtract.yaml"
+    kept = ticket_file.read_text()
+    ticket_file.unlink()
+    _, step = call(base, "GET", "/api/projects/calc/next")
+    assert step["title"] == "Draft the tickets that build the acceptance spec" and "F1-S1, R1" in step["text"]
+    assert step["actions"][0]["path"] == "/api/projects/calc/draft-batch" and step["expect"] == "usually 2 to 6 minutes"
+    ticket_file.write_text(kept)
     # Spec files are saved through the module's route and checked; bad YAML and other paths are refused.
     assert call(base, "PUT", "/api/modules/acceptance/projects/calc/file",
                 {"path": "acceptance/domain.yaml", "raw": "glossary: [unclosed"})[0] == 400

@@ -18,20 +18,23 @@ type Props = {
   onData?: (data: any) => void;
   /** Something changed: reload the page's data. */
   onChanged?: () => void;
+  /** An action started a background job: the page follows it (its panel says what is happening,
+   * how long it takes and what comes next). Without it, the job is followed in place. */
+  onJob?: (id: string) => void;
   readOnly?: boolean;
 };
 
-export function ModuleBlocks({ blocks, onData, onChanged, readOnly }: Props) {
+export function ModuleBlocks({ blocks, onData, onChanged, onJob, readOnly }: Props) {
   return (
     <div className="stack">
       {blocks.map((b, i) => (
-        <BlockView key={i} b={b} onData={onData} onChanged={onChanged} readOnly={readOnly} />
+        <BlockView key={i} b={b} onData={onData} onChanged={onChanged} onJob={onJob} readOnly={readOnly} />
       ))}
     </div>
   );
 }
 
-function BlockView({ b, onData, onChanged, readOnly }: { b: Block } & Omit<Props, "blocks">) {
+function BlockView({ b, onData, onChanged, onJob, readOnly }: { b: Block } & Omit<Props, "blocks">) {
   switch (b.type) {
     case "heading":
       return b.level === 3 ? <h3 style={{ margin: "8px 0 0" }}>{b.text}</h3> : <h2 style={{ margin: "10px 0 0" }}>{b.text}</h2>;
@@ -90,14 +93,14 @@ function BlockView({ b, onData, onChanged, readOnly }: { b: Block } & Omit<Props
         <details open={b.open} className="card" style={{ boxShadow: "none", margin: 0 }}>
           <summary style={{ cursor: "pointer", fontWeight: 600 }}>{b.title}</summary>
           <div style={{ marginTop: 10 }}>
-            <ModuleBlocks blocks={b.blocks || []} onData={onData} onChanged={onChanged} readOnly={readOnly} />
+            <ModuleBlocks blocks={b.blocks || []} onData={onData} onChanged={onChanged} onJob={onJob} readOnly={readOnly} />
           </div>
         </details>
       );
     case "file":
       return <FileBlock b={b} onData={onData} onChanged={onChanged} readOnly={readOnly} />;
     case "actions":
-      return readOnly ? null : <Actions items={b.items || []} onData={onData} onChanged={onChanged} />;
+      return readOnly ? null : <Actions items={b.items || []} onData={onData} onChanged={onChanged} onJob={onJob} />;
     default:
       return null;
   }
@@ -117,13 +120,14 @@ function Cell({ c }: { c: any }): JSX.Element {
   return <>{inner}</>;
 }
 
-function useResponse(onData?: (d: any) => void, onChanged?: () => void) {
+function useResponse(onData?: (d: any) => void, onChanged?: () => void, onJob?: (id: string) => void) {
   const navigate = useNavigate();
   const location = useLocation();
   const [job, setJob] = useState<string | null>(null);
   const handle = (res: any) => {
     if (res && res.id && res.kind && res.status) {
-      setJob(res.id);
+      if (onJob) onJob(res.id);
+      else setJob(res.id);
     } else if (res?.navigate) {
       navigate(res.navigate);
     } else if (res && (res.blocks || res.files) && onData) {
@@ -141,12 +145,12 @@ function useResponse(onData?: (d: any) => void, onChanged?: () => void) {
   return { job, handle, jobDone };
 }
 
-function Actions({ items, onData, onChanged }: { items: any[] } & Omit<Props, "blocks">) {
+function Actions({ items, onData, onChanged, onJob }: { items: any[] } & Omit<Props, "blocks">) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const toast = useToast();
-  const { job, handle, jobDone } = useResponse(onData, onChanged);
+  const { job, handle, jobDone } = useResponse(onData, onChanged, onJob);
   const run = (a: any) => {
     if (a.confirm && !window.confirm(a.confirm)) return;
     const body = { ...(a.body || {}) };
@@ -226,7 +230,7 @@ function FileBlock({ b, onData, onChanged, readOnly }: { b: Block } & Omit<Props
 }
 
 /** A project tab provided by a module. */
-export function ModuleTab({ project, module }: { project: string; module: string }) {
+export function ModuleTab({ project, module, onChanged }: { project: string; module: string; onChanged?: () => void }) {
   const path = `/api/projects/${encodeURIComponent(project)}/modules/${encodeURIComponent(module)}`;
   const { data, error, reload, setData } = useApi<any>(path);
   if (error) return <ErrorNote error={error} />;
@@ -234,16 +238,18 @@ export function ModuleTab({ project, module }: { project: string; module: string
   return (
     <div className="card">
       <h2 style={{ marginTop: 0 }}>{data.title}</h2>
-      <ModuleBlocks blocks={data.blocks || []} onData={(d) => d.blocks && setData(d)} onChanged={reload} />
+      <ModuleBlocks blocks={data.blocks || []} onData={(d) => { if (d.blocks) setData(d); onChanged?.(); }}
+        onChanged={() => { reload(); onChanged?.(); }} />
     </div>
   );
 }
 
 /** Sections that modules add to a page (ticket, draft): [{module, title, blocks}]. */
-export function ModuleSections({ sections, onData, onChanged, readOnly }: {
+export function ModuleSections({ sections, onData, onChanged, onJob, readOnly }: {
   sections?: { module: string; title: string; blocks: Block[] }[];
   onData?: (d: any) => void;
   onChanged?: () => void;
+  onJob?: (id: string) => void;
   readOnly?: boolean;
 }) {
   if (!sections?.length) return null;
@@ -252,7 +258,7 @@ export function ModuleSections({ sections, onData, onChanged, readOnly }: {
       {sections.map((s) => (
         <div className="card" key={s.module}>
           <h2 style={{ marginTop: 0 }}>{s.title}</h2>
-          <ModuleBlocks blocks={s.blocks} onData={onData} onChanged={onChanged} readOnly={readOnly} />
+          <ModuleBlocks blocks={s.blocks} onData={onData} onChanged={onChanged} onJob={onJob} readOnly={readOnly} />
         </div>
       ))}
     </>

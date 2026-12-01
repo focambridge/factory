@@ -10,6 +10,7 @@ import datetime as dt
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 
@@ -242,18 +243,12 @@ def view(module, project) -> dict:
     if spec.status != "approved" and not spec.errors:
         actions.append({"label": "Approve the spec", "method": "POST", "path": api(project.name, "approve"),
                         "primary": True,
-                        "confirm": "Approve the acceptance spec? Tickets are built and judged against it from now on.",
+                        "confirm": "Approve the acceptance spec? From now on tickets are built and judged "
+                                   "against it. Next, Claude can draft the tickets that build it.",
                         "help": "Read it first: the glossary, every scenario and the constraints."})
-    uncovered = [i for i in spec.all_items() if not any(
-        x["link"] in checks.LINKS for x in checks.coverage(project, spec).get(i, []))] if not spec.errors else []
+    uncovered = uncovered_items(project, spec)
     if uncovered and spec.status == "approved":
-        actions.append({"label": f"Draft tickets for the {len(uncovered)} uncovered item(s)", "method": "POST",
-                        "path": f"/api/projects/{project.name}/draft-batch",
-                        "body": {"description": "Write tickets that cover these parts of the acceptance spec, "
-                                                "which no ticket covers yet: " + ", ".join(uncovered) + ". Use "
-                                                "verifies for behaviour the project already has, implements for "
-                                                "new behaviour."},
-                        "help": "Claude drafts a new batch linked to these scenarios and rules; you review it."})
+        actions.append(draft_tickets_action(project, uncovered))
     actions.append({"label": "Add a feature", "method": "POST", "path": api(project.name, "feature"),
                     "help": "Adds features/F<n>-new-feature.yaml from the template to edit below."})
     blocks += [{"type": "actions", "items": actions},
@@ -268,6 +263,92 @@ def view(module, project) -> dict:
         "confirm": "Remove acceptance from this project's modules? The spec files stay; tickets that link the "
                    "spec will need their acceptance field removed before they build."}]}]
     return {"blocks": blocks}
+
+
+def uncovered_items(project, spec: sp.Spec) -> list:
+    """Scenario and rule ids that no ticket implements or verifies yet."""
+    if spec.errors:
+        return []
+    cov = checks.coverage(project, spec)
+    return [i for i in spec.all_items() if not any(x["link"] in checks.LINKS for x in cov.get(i, []))]
+
+
+def draft_tickets_action(project, uncovered: list) -> dict:
+    return {"label": f"Draft tickets for the {len(uncovered)} uncovered item(s)", "method": "POST",
+            "path": f"/api/projects/{quote(project.name, safe='')}/draft-batch", "primary": True,
+            "body": {"description": "Write tickets that cover these parts of the acceptance spec, which no ticket "
+                                    "covers yet: " + ", ".join(uncovered) + ". Use verifies for behaviour the "
+                                    "project already has, implements for new behaviour."},
+            "help": "Claude drafts a batch linked to these scenarios and rules (usually 2 to 6 minutes); you "
+                    "review it before it is added."}
+
+
+# ------------------------------------------------------------ next steps (API 1.2)
+
+def next_step(module, project) -> dict | None:
+    """The acceptance layer's part of the project page's next-step banner."""
+    if module.name not in project.modules:
+        return None
+    spec = sp.load(project.dir)
+    tab = [{"label": "Open the Acceptance tab", "link": f"/p/{quote(project.name, safe='')}/m-{NAME}"}]
+    expect = _api().DRAFT_TIMING["expect"]
+    if spec is None:
+        return {"when": "before_build", "tone": "warn", "title": "Write the acceptance spec",
+                "text": "This project uses the acceptance layer, so nothing is built until it has an approved "
+                        "acceptance spec: what the app must do, as scenarios and rules. On the Acceptance tab, ask "
+                        "Claude to draft one from the project, or start from the blank template.",
+                "expect": f"Claude's draft: {expect}", "actions": tab}
+    if spec.errors:
+        return {"when": "before_build", "tone": "bad", "title": "Fix the acceptance spec",
+                "text": "The spec's files have problems (listed on the Acceptance tab), so nothing can be built. "
+                        "Fix them there: each save is checked straight away.", "actions": tab}
+    if spec.status != "approved":
+        return {"when": "before_build", "tone": "warn", "title": "Read the acceptance spec, then approve it",
+                "text": "Nothing is built until you approve the spec. On the Acceptance tab, read the glossary, "
+                        "every scenario and the constraints, and change anything that is not what you mean. Then "
+                        "press Approve the spec. After that, Claude drafts the tickets that build it.",
+                "actions": tab}
+    uncovered = uncovered_items(project, spec)
+    if uncovered:
+        shown = ", ".join(uncovered[:8]) + (", ..." if len(uncovered) > 8 else "")
+        return {"when": "no_work", "tone": "info", "title": "Draft the tickets that build the acceptance spec",
+                "text": f"The spec is approved, but {len(uncovered)} of its scenarios and rules have no ticket yet "
+                        f"({shown}). Press the button: Claude drafts a batch of tickets that build them test-first, "
+                        "and you review it before anything is added.",
+                "expect": expect, "actions": [draft_tickets_action(project, uncovered)]}
+    return None
+
+
+def draft_next_step(module, d: Path, meta: dict) -> dict | None:
+    """The draft page's banner while the spec is the step in hand."""
+    stage, mode = meta.get("stage"), meta.get("mode")
+    if stage in ("tickets", "approved"):
+        return {"prefix": "Step 2 of 2"}
+    if stage != "spec":
+        return None
+    if sp.load(d) is None:
+        return {"tone": "warn", "chip": "Step 1 of 2", "title": "Step 1 of 2: Claude wrote no acceptance spec yet",
+                "text": "Ask Claude to change the draft (box below), or add the spec's files yourself."}
+    errors = check_draft(module, d, None, meta)["errors"]
+    approve = {"label": "Approve the spec and draft the tickets" if mode == "project" else "Approve the spec",
+               "method": "POST", "path": f"/api/modules/{NAME}/drafts/{quote(meta['id'], safe='')}/approve",
+               "primary": True}
+    if errors:
+        approve.update(disabled=True, help="Fix the problems in the spec (listed below) first.")
+    if mode == "project":
+        return {"tone": "info", "chip": "Step 1 of 2", "title": "Step 1 of 2: read the acceptance spec, then approve it",
+                "text": "Claude has written what the app must do: a glossary, features with their scenarios, rules "
+                        "and constraints (below). Change anything that is not what you mean, here or by asking "
+                        "Claude (box below). Then press Approve: Claude writes the tickets that build the spec, and "
+                        "in step 2 you review them and save the project. There are no tickets until then, so the "
+                        "project cannot be saved yet.",
+                "expect": f"after you approve, Claude writes the tickets: {_api().DRAFT_TIMING['expect']}",
+                "actions": [approve]}
+    return {"tone": "info", "chip": "Step 1 of 2", "title": "Step 1 of 2: read the acceptance spec, then approve it",
+            "text": "Claude has written an acceptance spec from the project (below). Change anything that is not "
+                    "what you mean, here or by asking Claude (box below). Then press Approve the spec; in step 2 "
+                    "you add it to the project.",
+            "actions": [approve]}
 
 
 def not_used_blocks(project, spec) -> list:
@@ -432,7 +513,9 @@ def routes(module) -> list:
                 return {"draft_id": d}
 
             return api.start_job(f"Draft the tickets for {meta['name']}", None, work,
-                                 {"draft_id": d, "name": meta["name"]})
+                                 {"draft_id": d, "name": meta["name"]}, **api.DRAFT_TIMING,
+                                 then="When it finishes, the tickets appear on this page (step 2 of 2). Review "
+                                      "them, then save the project.")
         meta["stage"] = "approved"
         api.save_draft_meta(ddir, meta)
         api.recheck_draft(ddir, meta)

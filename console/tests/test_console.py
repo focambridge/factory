@@ -106,24 +106,57 @@ def test_path_traversal_refused(console):
     assert status == 400
 
 
+def next_step(base, project="demo"):
+    status, step = call(base, "GET", f"/api/projects/{project}/next")
+    assert status == 200, step
+    assert set(step) >= {"title", "text", "tone", "actions", "expect", "job"}
+    return step
+
+
 def test_build_approve_merge(console):
+    """The whole build, with the next-step banner at every stage: it always names the next thing to
+    do, the button that does it, and how long it takes."""
     base, _ = console
-    job = wait(base, call(base, "POST", "/api/projects/demo/setup")[1]["id"])
+    step = next_step(base)
+    assert step["title"] == "Create the project's repository" and step["expect"] == "a few seconds"
+    assert step["actions"][0]["path"] == "/api/projects/demo/setup"
+    _, project = call(base, "GET", "/api/projects/demo")
+    assert project["next_step"]["title"] == step["title"]
+    started = call(base, "POST", "/api/projects/demo/setup")[1]
+    assert started["expect"] == "a few seconds" and "next step" in started["then"]
+    job = wait(base, started["id"])
     assert job["status"] == "succeeded"
-    job = wait(base, call(base, "POST", "/api/projects/demo/units/calc/batches/batch-1/run", {"builder": "fixture"})[1]["id"])
+
+    step = next_step(base)
+    assert step["title"] == "Build calc/batch-1" and "3 tickets" in step["text"]
+    assert "minutes" in step["expect"] and step["actions"][0]["link"] == "/p/demo/u/calc/b/batch-1"
+    _, batch = call(base, "GET", "/api/projects/demo/units/calc/batches/batch-1")
+    assert batch["estimate"]["tickets"] == 3 and "minutes" in batch["estimate"]["text"]
+    started = call(base, "POST", "/api/projects/demo/units/calc/batches/batch-1/run", {"builder": "fixture"})[1]
+    assert started["meta"]["total"] == 3 and started["expect"] and "merge" in started["then"]
+    job = wait(base, started["id"])
     assert job["status"] == "paused" and job["exit_code"] == 2
     _, batch = call(base, "GET", "/api/projects/demo/units/calc/batches/batch-1")
     assert [t["status"] for t in batch["tickets"]] == ["built", "awaiting_approval", "not_built"]
+    assert next_step(base)["title"] == "Your review is needed: DEMO-2 in calc/batch-1"
+
     run_id = batch["latest_run"]["run_id"]
     job = wait(base, call(base, "POST", "/api/projects/demo/units/calc/batches/batch-1/resume",
                           {"run_id": run_id, "approve": ["DEMO-2"], "builder": "fixture"})[1]["id"])
     assert job["status"] == "succeeded"
+    step = next_step(base)
+    assert step["title"] == "Look at the built work in calc/batch-1, then merge it" and step["tone"] == "good"
     _, ws = call(base, "GET", "/api/projects/demo/workspace")
     assert len(ws["unmerged_branches"]) == 1
     job = wait(base, call(base, "POST", "/api/projects/demo/merge", {"branch": ws["unmerged_branches"][0]})[1]["id"])
     assert job["status"] == "succeeded"
     _, project = call(base, "GET", "/api/projects/demo")
     assert project["merged_count"] == 3
+    step = next_step(base)
+    assert step["title"] == "Everything is built and merged"
+    assert [a["label"] for a in step["actions"]] == ["See the outputs", "Add more work"]
+    _, projects = call(base, "GET", "/api/projects")
+    assert next(p for p in projects if p["name"] == "demo")["next_step"]["title"] == step["title"]
 
 
 def test_draft_review_save(console):
@@ -135,10 +168,20 @@ def test_draft_review_save(console):
     assert job["status"] == "succeeded", job["lines"]
     draft_id = job["result"]["draft_id"]
     _, d = call(base, "GET", f"/api/drafts/{draft_id}")
-    assert d["check"]["ready"] is True
+    assert d["check"]["ready"] is True and d["has_tickets"] is True
     assert "../escape.txt" in d["rejected"]
+    step = d["next_step"]
+    assert step["title"] == "Review the tickets below, then save" and step["chip"] == "Ready to save"
+    assert step["actions"][0] == {"label": "Save the project", "method": "POST",
+                                  "path": f"/api/drafts/{draft_id}/save", "primary": True}
+    assert "create its repository" in step["text"]
+    _, drafts = call(base, "GET", "/api/drafts")
+    assert next(x for x in drafts if x["id"] == draft_id)["label"] == "ready to save"
     status, saved = call(base, "POST", f"/api/drafts/{draft_id}/save")
-    assert status == 200 and saved["project"] == "D900_Quiz"
+    assert status == 200 and saved["project"] == "D900_Quiz" and saved["navigate"] == "/p/D900_Quiz"
+    _, d = call(base, "GET", f"/api/drafts/{draft_id}")
+    assert d["next_step"]["title"] == "Saved" and d["next_step"]["actions"][0]["link"] == "/p/D900_Quiz"
+    assert next_step(base, "D900_Quiz")["title"] == "Create the project's repository"
     assert (root / "projects" / "D900_Quiz" / "services" / "tool" / "unit.yaml").is_file()
     status, _ = call(base, "POST", f"/api/drafts/{draft_id}/save")
     assert status == 400

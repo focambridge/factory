@@ -49,11 +49,22 @@ def set_project_modules(project, add: list = (), remove: list = ()) -> list:
 
 # ---------------------------------------------------------------------- jobs
 
-def start_job(title: str, project_name: str | None, work: Callable, meta: dict | None = None) -> dict:
+def start_job(title: str, project_name: str | None, work: Callable, meta: dict | None = None,
+              expect: str = "", expect_max: int = 0, then: str = "", limit: str = "") -> dict:
     """Run work(job) in the background; job.log(text) adds to its output. Returns the job as
     the console shows it. work's return value becomes the job's result; a result with
-    "navigate" (a console path) or "draft_id" sends the person there when it finishes."""
-    return _jobs.start_callable("module", title, project_name, work, meta or {}).view()
+    "navigate" (a console path) or "draft_id" sends the person there when it finishes.
+
+    Say how long it usually takes (expect, e.g. "usually 2 to 6 minutes", and expect_max in
+    seconds), what happens when it finishes and what the person does then (then), and when
+    it gives up by itself (limit). The console shows all of them while it runs (API 1.2).
+    For a Claude draft, DRAFT_TIMING has the console's own values."""
+    return _jobs.start_callable("module", title, project_name, work, meta or {}, expect=expect,
+                                expect_max=expect_max, then=then, limit=limit).view()
+
+
+# How long a Claude draft usually takes, for start_job (API 1.2).
+DRAFT_TIMING = {"expect": _fx.DRAFT_EXPECT, "expect_max": _fx.DRAFT_EXPECT_MAX, "limit": _drafts.DRAFT_LIMIT}
 
 
 # -------------------------------------------------------------------- drafts

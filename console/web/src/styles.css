@@ -183,3 +183,13 @@ ul.clean li + li { margin-top: 3px; }
 .project-card:hover { text-decoration: none; border-color: #b9c3e6; }
 .empty { text-align: center; padding: 30px 10px; color: var(--muted); }
 .toast { position: fixed; bottom: 20px; right: 20px; background: var(--sidebar); color: #fff; padding: 10px 16px; border-radius: 8px; box-shadow: var(--shadow); z-index: 50; font-size: 0.9rem; }
+
+/* ---------- next step banner (what is happening, how long, what to do next) ---------- */
+.next-step { border-left: 5px solid var(--info); }
+.next-step .markdown p { margin: 0 0 4px; }
+.next-step-label { text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; color: var(--text-2); }
+.tone-border-info { border-left-color: var(--info); }
+.tone-border-good { border-left-color: var(--good); }
+.tone-border-warn { border-left-color: var(--warn); }
+.tone-border-bad { border-left-color: var(--bad); }
+.next-line { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
