@@ -22,6 +22,8 @@ from pathlib import Path
 import yaml
 from jsonschema import Draft202012Validator
 
+from . import plain_errors
+
 SPEC_DIR = "acceptance"
 SCHEMA_DIR = Path(__file__).resolve().parent / "schema"
 SETTINGS_FILE = "acceptance.yaml"
@@ -208,9 +210,17 @@ def load(project_dir: Path) -> Spec | None:
         if not isinstance(data, dict):
             spec.errors.append(f"{SPEC_DIR}/{rel}: must be a YAML mapping")
             return {}
+        flow_hint_given = set()
         for err in sorted(schema(schema_name).iter_errors(data), key=lambda e: list(map(str, e.absolute_path))):
-            where = "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in err.absolute_path)
-            spec.errors.append(f"{SPEC_DIR}/{rel}: {where}: {err.message}")
+            tech = "$" + "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in err.absolute_path)
+            text = plain_errors.message(err)
+            item = tuple(err.absolute_path)
+            # One item split by a comma also makes its text "too short": say the cause once, not twice.
+            if text == plain_errors.FLOW_HINT:
+                flow_hint_given.add(item)
+            elif err.validator == "minLength" and item[:-1] in flow_hint_given:
+                continue
+            spec.errors.append(f"{SPEC_DIR}/{rel}: {plain_errors.where(data, err.absolute_path)}: {text} (at {tech})")
         return data
 
     spec.settings = read(SETTINGS_FILE, "acceptance", True)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { useApi } from "../hooks";
 import { TicketView } from "../components/TicketView";
@@ -18,6 +18,15 @@ export function DraftPage() {
   const [feedback, setFeedback] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  // ?edit=<file> (from the banner's Edit buttons) opens that file's editor and shows it.
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("edit");
+  useEffect(() => {
+    if (!wanted || !d) return;
+    setEditing(wanted);
+    setParams({}, { replace: true });
+    setTimeout(() => document.getElementById(`file-${wanted}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  }, [wanted, !!d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // If a draft or revision is still being written, follow its job.
   useEffect(() => {
@@ -97,7 +106,7 @@ export function DraftPage() {
       {tickets.map((f: any) => {
         const v = verdictOf(f.path);
         return (
-          <div className="card" key={f.path}>
+          <div className="card" key={f.path} id={`file-${f.path}`}>
             <div className="spread">
               <code className="small">{f.path}</code>
               <div className="row">
@@ -107,7 +116,10 @@ export function DraftPage() {
             </div>
             {v && v.verdict !== "READY" && <Note tone="warn">Gate findings:<TicketFindings gate={v} /></Note>}
             {editing === f.path ? (
+              <>
+              <FileProblems step={d.next_step} file={f.path} />
               <FileEditor raw={f.raw} onSave={(raw) => api.put(`${path}/file`, { path: f.path, raw }).then((nd) => { setData(nd); setEditing(null); toast("Saved and checked"); })} />
+              </>
             ) : f.ticket ? (
               <details>
                 <summary style={{ cursor: "pointer", fontWeight: 600 }}>
@@ -127,7 +139,7 @@ export function DraftPage() {
           <h2>Other files</h2>
           <p className="card-sub">Project settings, unit defaults, the README, and the files the repository starts with.</p>
           {others.map((f: any) => (
-            <details key={f.path} style={{ marginBottom: 8 }}>
+            <details key={f.path} id={`file-${f.path}`} open={editing === f.path ? true : undefined} style={{ marginBottom: 8 }}>
               <summary style={{ cursor: "pointer" }}><code>{f.path}</code></summary>
               <div style={{ marginTop: 8 }}>
                 {f.path.endsWith(".md") && editing !== f.path ? (
@@ -136,7 +148,10 @@ export function DraftPage() {
                   <pre>{f.raw}</pre>
                 ) : null}
                 {!d.saved && (editing === f.path ? (
-                  <FileEditor raw={f.raw} onSave={(raw) => api.put(`${path}/file`, { path: f.path, raw }).then((nd) => { setData(nd); setEditing(null); toast("Saved"); })} />
+                  <>
+                    <FileProblems step={d.next_step} file={f.path} />
+                    <FileEditor raw={f.raw} onSave={(raw) => api.put(`${path}/file`, { path: f.path, raw }).then((nd) => { setData(nd); setEditing(null); toast("Saved and checked"); })} />
+                  </>
                 ) : (
                   <button className="btn btn-sm" style={{ marginTop: 6 }} onClick={() => setEditing(f.path)}>Edit</button>
                 ))}
@@ -195,6 +210,21 @@ export function DraftPage() {
       )}
       {d.saved && <Note tone="good">This draft has been saved. <a href={`#/p/${encodeURIComponent(d.name)}`}>Go to the project</a>.</Note>}
     </div>
+  );
+}
+
+/** The problems in one file, above its editor, so what to change is in view while changing it. */
+function FileProblems({ step, file }: { step: any; file: string }) {
+  const mine = (step?.items || []).filter((x: string) => x.startsWith(`${file}:`) || x.startsWith(`${file} (`));
+  if (!mine.length) return null;
+  return (
+    <Note tone="warn">
+      <b>What to change in this file:</b>
+      <ul className="clean small" style={{ margin: "6px 0 0" }}>
+        {mine.map((x: string) => <li key={x}>{x.slice(file.length).replace(/^[:\s]+/, "")}</li>)}
+      </ul>
+      <div className="small" style={{ marginTop: 6 }}>Then press Save and check: the draft is checked again straight away.</div>
+    </Note>
   );
 }
 

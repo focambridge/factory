@@ -28,6 +28,8 @@ export type Step = {
   actions: StepAction[];
   job?: string | null;
   chip?: string;
+  /** Problems to show in the banner, in plain words. */
+  items?: string[];
 };
 
 const HEADING: Record<string, string> = { info: "Next step", warn: "Next step", bad: "Needs your attention", good: "Done" };
@@ -101,6 +103,11 @@ export function NextStep({ step, onChanged, onJob, job: pageJob, onJobDone }: {
       ) : (
         <>
           {s.text && <Markdown text={s.text} />}
+          {s.items && s.items.length > 0 && (
+            <ul className="small next-step-items">
+              {s.items.map((x) => <li key={x}>{x}</li>)}
+            </ul>
+          )}
           {s.expect && (
             <div className="small" style={{ marginTop: 4 }}>
               <b>How long:</b> {s.expect}.

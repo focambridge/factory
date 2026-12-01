@@ -94,3 +94,11 @@ Reply with ONLY one JSON object, no prose before or after, no tool use:
            "services/web/tickets/batch-1/001-scaffold.yaml": "...", "seed/.gitignore": "..."}}
 
 File contents are complete YAML or Markdown text as strings.
+
+Write YAML in block style: one field per line, and lists with one `- ` item
+per line. Do not use `{ }` or `[ ]` for anything that contains text: inside
+them a comma starts a new field, so a description such as
+`{name: Idea, description: An id, a name and a rating.}` is cut into pieces and
+fails the checks. Put any text that contains a colon, a comma inside brackets,
+a `#`, or starts with a quote or a special character in double quotes. The
+factory checks every file; anything that fails is sent back to you to fix.

@@ -89,6 +89,14 @@ scenario.
 - Each ticket's own `acceptance_criteria` still apply: a common pattern is one
   criterion per linked scenario, verified by running that test.
 
+## Writing the spec's YAML
+
+Use block style everywhere, one field per line, as in the example below. In
+particular, write each `model` item of a context as several lines (`- name:`,
+`kind:`, `description:`), never as `{ ... }` on one line: descriptions contain
+commas, and inside `{ }` each comma starts a new field, which breaks the file.
+Put any text with a colon or a comma in double quotes when in doubt.
+
 ## A small example
 
 ```yaml
@@ -102,7 +110,9 @@ contexts:
     unit: generator
     responsibility: Writes rationales for a task's criteria and bands.
     model:
-      - {name: Rationale, kind: value_object, description: The text for one criterion and band, with its band.}
+      - name: Rationale
+        kind: value_object
+        description: "The text for one criterion and band, with its band."
 rules:
   - id: R1
     context: generation

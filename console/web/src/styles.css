@@ -193,3 +193,5 @@ ul.clean li + li { margin-top: 3px; }
 .tone-border-warn { border-left-color: var(--warn); }
 .tone-border-bad { border-left-color: var(--bad); }
 .next-line { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+.next-step-items { margin: 6px 0 4px; padding-left: 20px; color: var(--text); }
+.next-step-items li { margin-bottom: 3px; }

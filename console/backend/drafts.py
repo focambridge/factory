@@ -351,8 +351,9 @@ def start_project_draft(name: str, description: str, module_names: list | None =
         _save_meta(d, meta)
         meta["check"] = check_draft(d)
         _save_meta(d, meta)
-        job.log(f"Draft ready: {len(files)} files. Gate: "
-                + ("all batches READY" if meta["check"]["ready"] else "needs attention"))
+        fix_after_draft(d, meta, job)
+        job.log(f"Draft ready: {len(meta['files'])} files. "
+                + ("The checks found no problems." if not problems(d, meta) else "Some problems are left."))
         return {"draft_id": draft_id}
 
     return jobs.start_callable("draft", f"Draft project {name}", None, work, {"draft_id": draft_id, "name": name},
@@ -391,7 +392,8 @@ def start_batch_draft(project_name: str, description: str):
         _save_meta(d, meta)
         meta["check"] = check_draft(d)
         _save_meta(d, meta)
-        job.log(f"Draft ready: {len(files)} files.")
+        fix_after_draft(d, meta, job)
+        job.log(f"Draft ready: {len(meta['files'])} files.")
         return {"draft_id": draft_id}
 
     return jobs.start_callable("draft", f"Draft a new batch for {project.name}", project.name, work,
@@ -417,9 +419,10 @@ def existing_files(d: Path, meta: dict) -> dict | None:
     return existing
 
 
-def redraft(d: Path, meta: dict, feedback: str, job, keep: tuple = ()) -> dict:
+def redraft(d: Path, meta: dict, feedback: str, job, keep: tuple = (), fix: bool = True) -> dict:
     """Ask Claude for the whole draft again with the person's feedback. Files under
-    a `keep` prefix are left exactly as they are, whatever Claude returns."""
+    a `keep` prefix are left exactly as they are, whatever Claude returns. Then, if the
+    checks find problems in what Claude wrote, Claude is asked once to fix them (fix=True)."""
     current = _files_of(d, meta)
     prompt = build_prompt(meta["mode"], meta["name"], meta["description"], existing_files(d, meta), current,
                           meta.get("check"), feedback, meta, d)
@@ -441,7 +444,95 @@ def redraft(d: Path, meta: dict, feedback: str, job, keep: tuple = ()) -> dict:
     _save_meta(d, meta)
     meta["check"] = check_draft(d)
     _save_meta(d, meta)
+    if fix:
+        fix_after_draft(d, meta, job, keep)
     return meta
+
+
+# ---------------------------------------------------- problems, and fixing them
+
+FIX_MARKER = "The factory's checks found these problems in the draft."
+YAML_STYLE = ("Write YAML in block style, one field per line. Never put text that contains a comma or a colon "
+              "inside { } or [ ]; put such text in double quotes.")
+
+
+def problems(d: Path, meta: dict, check: dict | None = None) -> list:
+    """What the checks found that stops the draft from being used: [{"file", "text"}].
+    `file` is the draft file to change, when it is known."""
+    check = check if check is not None else (meta.get("check") or {})
+    files = set(meta.get("files") or [])
+    out = []
+    if check.get("project_error"):
+        out.append({"file": "project.yaml" if "project.yaml" in files else None, "text": check["project_error"]})
+    for b in check.get("batches", []):
+        for e in b.get("errors", []):
+            out.append({"file": None, "text": f"{b['path']}: {e}"})
+        for t in b.get("tickets", []):
+            if t.get("verdict") == "READY":
+                continue
+            rel = f"{b['path']}/{t.get('file')}"
+            for finding in (t.get("decompose") or []) + (t.get("needs_info") or []):
+                out.append({"file": rel if rel in files else None,
+                            "text": f"{rel} ({t.get('ticket') or t.get('file')}): {finding}"})
+    for result in (check.get("modules") or {}).values():
+        for e in result.get("errors") or []:
+            first = str(e).split(":", 1)[0].strip()
+            out.append({"file": first if first in files else None, "text": str(e)})
+    return out
+
+
+def fix_feedback(found: list) -> str:
+    """What to ask Claude, to fix exactly these problems."""
+    return "\n".join([FIX_MARKER, "Fix exactly these, change nothing else, and reply with the files again:",
+                      *[f"- {p['text']}" for p in found[:40]], YAML_STYLE])
+
+
+def fix_after_draft(d: Path, meta: dict, job, keep: tuple = ()) -> None:
+    """If the checks found problems in what Claude just wrote, ask Claude once to fix them, so
+    the person is not handed a draft that cannot be used."""
+    found = problems(d, meta)
+    if not found:
+        return
+    job.log(f"The checks found {len(found)} problem{'s' if len(found) != 1 else ''} in Claude's draft. "
+            "Asking Claude to fix them.")
+    if hasattr(job, "expect"):
+        job.expect = "usually 2 to 6 more minutes: Claude is fixing problems the checks found in its draft"
+        job.expect_max = int(time.time() - job.started) + fx.DRAFT_EXPECT_MAX
+    try:
+        redraft(d, meta, fix_feedback(found), job, keep, fix=False)
+    except BadRequest as exc:
+        if getattr(job, "stop_requested", ""):
+            raise
+        job.log(f"Claude could not fix them ({exc}). The draft page lists the problems and how to fix them.")
+        return
+    left = problems(d, meta)
+    job.log("Claude fixed them: the checks found no problems." if not left else
+            f"{len(left)} problem{'s are' if len(left) != 1 else ' is'} left. The draft page lists "
+            f"{'them' if len(left) != 1 else 'it'} and how to fix {'them' if len(left) != 1 else 'it'}.")
+
+
+def start_fix(draft_id: str):
+    """Ask Claude to fix exactly the problems the checks found in a draft (one click)."""
+    from . import jobs
+    d = _draft_dir(draft_id)
+    meta = _meta(d)
+    if meta.get("saved"):
+        raise BadRequest("this draft has already been saved")
+    if jobs.running(draft_id=draft_id):
+        raise BadRequest("Claude is already working on this draft: the top of the page shows how far it has got.")
+    meta["check"] = check_draft(d)
+    found = problems(d, meta)
+    if not found:
+        raise BadRequest("The checks found nothing to fix in this draft.")
+
+    def work(job):
+        redraft(d, meta, fix_feedback(found), job, keep=tuple(meta.get("keep") or ()))
+        return {"draft_id": draft_id}
+
+    return jobs.start_callable("draft", f"Fix the problems in {meta['name']}", meta["name"] if meta["mode"] != "project"
+                               else None, work, {"draft_id": draft_id, "name": meta["name"]},
+                               **_timing("When it finishes, this page shows the draft again, checked. If any "
+                                         "problem is left, the top of the page says how to fix it."))
 
 
 def start_revision(draft_id: str, feedback: str):
@@ -450,7 +541,7 @@ def start_revision(draft_id: str, feedback: str):
     meta = _meta(d)
 
     def work(job):
-        redraft(d, meta, feedback, job)
+        redraft(d, meta, feedback, job, keep=tuple(meta.get("keep") or ()))
         job.log("Revision ready.")
         return {"draft_id": draft_id}
 
@@ -487,7 +578,8 @@ def start_layer_draft(project_name: str, module_name: str, notes: str, title: st
         _save_meta(d, meta)
         meta["check"] = check_draft(d)
         _save_meta(d, meta)
-        job.log(f"Draft ready: {len(files)} files.")
+        fix_after_draft(d, meta, job)
+        job.log(f"Draft ready: {len(meta['files'])} files.")
         return {"draft_id": draft_id, "navigate": f"/drafts/{draft_id}"}
 
     return jobs.start_callable("draft", title, project.name, work, {"draft_id": draft_id, "name": project.name},
@@ -518,8 +610,13 @@ def _short_label(meta: dict) -> str:
 
 
 def draft_detail(draft_id: str) -> dict:
+    from . import jobs
     d = _draft_dir(draft_id)
     meta = _meta(d)
+    # Check it again now (unless Claude is writing it), so problems are described by today's checks.
+    if meta.get("status") == "ready" and not meta.get("saved") and not jobs.running(draft_id=draft_id):
+        meta["check"] = check_draft(d)
+        _save_meta(d, meta)
     files = {}
     for rel in meta.get("files", []):
         p = d / rel

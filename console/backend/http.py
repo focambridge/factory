@@ -213,6 +213,11 @@ def _revise(req, q, body, d):
     return drafts.start_revision(d, body.get("feedback", "")).view()
 
 
+@route("POST", "/api/drafts/{d}/fix")
+def _fix_draft(req, q, body, d):
+    return drafts.start_fix(d).view()
+
+
 @route("POST", "/api/drafts/{d}/save")
 def _save_draft(req, q, body, d):
     return drafts.save_draft(d)

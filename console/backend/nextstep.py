@@ -13,6 +13,7 @@ A step is a dict:
               "navigate" goes there.
     job       the id of a running job: the page shows its progress, timing and what follows
     chip      a short label for the page heading (draft page)
+    items     problems to show in the banner, in plain words (draft page)
 
 Optional modules add their own steps through next_step and draft_next_step
 (core/modules.py, API 1.2).
@@ -34,9 +35,9 @@ SIGN_IN_PROBLEM = re.compile(r"authenticat|not logged in|please log ?in|/login|i
 
 
 def step(title: str, text: str, tone: str = "info", actions: list | None = None, expect: str = "",
-         job: str | None = None, chip: str = "") -> dict:
+         job: str | None = None, chip: str = "", items: list | None = None) -> dict:
     return {"title": title, "text": text, "tone": tone if tone in TONES else "info", "actions": actions or [],
-            "expect": expect, "job": job, "chip": chip}
+            "expect": expect, "job": job, "chip": chip, "items": items or []}
 
 
 def link(label: str, to: str, primary: bool = True) -> dict:
@@ -277,7 +278,7 @@ def for_draft(d: Path, detail: dict) -> dict:
                     "bad", [call("Discard this draft", f"/api/drafts/{quote(did, safe='')}", method="DELETE",
                                  confirm="Discard this draft?")], chip="Not finished")
 
-    prefix = ""
+    prefix, module_step = "", None
     for m in drafts.draft_modules(detail):
         try:
             s = m.draft_next_step(d, detail)
@@ -286,8 +287,11 @@ def for_draft(d: Path, detail: dict) -> dict:
                  "text": f"{type(exc).__name__}: {exc}"}
         if s and s.get("prefix"):
             prefix = str(s["prefix"])
-        elif s:
-            return _complete(s)
+        elif s and module_step is None:
+            module_step = _complete(s)
+    found = drafts.problems(d, detail)
+    if module_step:
+        return _with_fix(module_step, detail, found) if found else module_step
 
     save_path = f"/api/drafts/{quote(did, safe='')}/save"
     if mode == "layer":
@@ -327,4 +331,32 @@ def for_draft(d: Path, detail: dict) -> dict:
     if prefix:
         s["title"] = f"{prefix}: {s['title'][0].lower()}{s['title'][1:]}"
         s["chip"] = prefix
+    return _with_fix(s, detail, found) if found else s
+
+
+def _with_fix(s: dict, detail: dict, found: list) -> dict:
+    """A draft step when the checks found problems: what they are, and two ways to fix them, with
+    the buttons that do it."""
+    did, n = quote(detail["id"], safe=""), len(found)
+    files = []
+    for p in found:
+        if p.get("file") and p["file"] not in files:
+            files.append(p["file"])
+    rest = [{**a, "primary": False} for a in s.get("actions", [])]
+    prefix = s["chip"] if str(s.get("chip", "")).startswith("Step ") else ""
+    title = f"Fix the {_plural(n, 'problem')} the checks found in Claude's draft"
+    s.update(
+        title=f"{prefix}: {title[0].lower()}{title[1:]}" if prefix else title,
+        tone="warn",
+        chip=prefix or "Needs fixing",
+        text=(f"The draft cannot be used until {'it is' if n == 1 else 'they are'} fixed. "
+              "**The quickest way:** press *Ask Claude to fix these problems*. Claude changes only what the checks "
+              "found, then the draft is checked again. **Or fix them yourself:** *Edit* opens the file on this "
+              "page; change it, then press *Save and check*. Each problem says what to change."),
+        expect=f"Claude's fix: {fx.DRAFT_EXPECT}",
+        actions=[call("Ask Claude to fix these problems", f"/api/drafts/{did}/fix"),
+                 *[link(f"Edit {f}", f"/drafts/{did}?edit={quote(f, safe='')}", primary=False) for f in files[:3]],
+                 *rest],
+        items=[p["text"] for p in found[:6]] + ([f"... and {n - 6} more, listed further down."] if n > 6 else []),
+    )
     return s

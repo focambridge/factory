@@ -1,5 +1,6 @@
 # Domain model (DDD). The ubiquitous language, the bounded contexts and the
 # rules of the domain. Rules become unit tests named with their ids.
+# Write one field per line; put text with commas or colons in double quotes.
 
 glossary:                # every term used with a specific meaning
   - term: TODO-term
@@ -13,12 +14,14 @@ contexts:                # bounded contexts; each is built in one unit
     unit: app            # TODO: the unit that implements it
     responsibility: TODO what this part of the domain is responsible for.
     model:               # the main domain objects; code uses these names
-      - {name: TODO-Object, kind: entity, description: TODO what it is and what identifies it.}
-      # kind: entity | value_object | aggregate | domain_event | domain_service | policy
+      - name: TODO-Object
+        kind: entity       # entity | value_object | aggregate | domain_event | domain_service | policy
+        description: "TODO what it is and what identifies it."
 
 rules:                   # invariants and calculations, each with worked examples
   - id: R1
     context: main
     statement: TODO the rule, in the glossary's terms.
     examples:
-      - {given: TODO a concrete situation, then: TODO the concrete expected result}
+      - given: "TODO a concrete situation"
+        then: "TODO the concrete expected result"

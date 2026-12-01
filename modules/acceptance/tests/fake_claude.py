@@ -110,12 +110,21 @@ def reply(files: dict, summary: str) -> None:
     sys.exit(0)
 
 
+# A spec with the mistake real Claude makes: a text with commas inside { }, which YAML splits.
+BROKEN_DOMAIN = DOMAIN.replace(
+    "  - {name: greeting, unit: tool, responsibility: Builds greetings for names.}",
+    "  - name: greeting\n    unit: tool\n    responsibility: Builds greetings for names.\n    model:\n"
+    "      - {name: Greeting, kind: value_object, description: The words, a comma and the name.}")
+asked_to_fix = "The factory's checks found these problems in the draft." in prompt
+# "Broken" projects make the mistake; "Fixable" ones put it right when asked, "Stubborn" ones never do.
+broken = "Broken" in name and not ("Fixable" in name and asked_to_fix)
+
 project_yaml = f"name: {name}\ndescription: A greeter.\nworkspace: ~/Workspace/{name}\n"
 if "This step: the acceptance spec only" in prompt:
     reply({"project.yaml": project_yaml, "README.md": f"# {name}\n\nFeatures: F1.\n",
            "services/tool/unit.yaml": UNIT,
            "services/tool/tickets/batch-1/001-greet.yaml": TICKET,   # not allowed yet: dropped
-           "acceptance/acceptance.yaml": SETTINGS, "acceptance/domain.yaml": DOMAIN,
+           "acceptance/acceptance.yaml": SETTINGS, "acceptance/domain.yaml": BROKEN_DOMAIN if broken else DOMAIN,
            "acceptance/features/F1-greet.yaml": FEATURE}, "An acceptance spec with one feature and one rule.")
 if "This step: the tickets" in prompt:
     reply({"project.yaml": project_yaml, "README.md": f"# {name}\n\nTickets: GR-1.\n",

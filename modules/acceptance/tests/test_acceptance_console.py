@@ -83,6 +83,10 @@ def test_spec_first_draft(console):
     assert d["stage"] == "tickets" and d["rejected"] == []
     assert d["next_step"]["title"] == "Step 2 of 2: review the tickets below, then save"
     assert d["next_step"]["chip"] == "Step 2 of 2"
+    # Asking Claude for changes now leaves the approved spec exactly as it is.
+    job = wait(base, call(base, "POST", f"/api/drafts/{draft_id}/revise", {"feedback": "Shorter titles."})[1]["id"])
+    assert job["status"] == "succeeded", job["lines"]
+    assert "tdd: strict" in (root / "work" / "drafts" / draft_id / "acceptance" / "acceptance.yaml").read_text()
     settings = (root / "work" / "drafts" / draft_id / "acceptance" / "acceptance.yaml").read_text()
     assert "status: approved" in settings and "tdd: strict" in settings
     assert d["check"]["ready"] is True, d["check"]
@@ -143,3 +147,52 @@ def test_retrofit_existing_project(console):
     assert status == 200 and view["used"] is False
     assert (root / "projects" / "calc" / "acceptance" / "acceptance.yaml").is_file()
     assert "modules" not in yaml.safe_load((root / "projects" / "calc" / "project.yaml").read_text())
+
+
+def test_problems_in_plain_words_and_claude_fixes_its_own_draft(console):
+    """Claude's YAML mistake (a text with commas inside { }) is found, explained in plain words, and
+    sent back to Claude to fix before the person sees the draft."""
+    base, root = console
+    job = wait(base, call(base, "POST", "/api/drafts", {"name": "D903_FixableBroken", "modules": ["acceptance"],
+                                                        "description": "A tiny tool that greets people politely."})[1]["id"])
+    assert job["status"] == "succeeded", job["lines"]
+    assert any("Asking Claude to fix them" in line for line in job["lines"])
+    assert any("Claude fixed them" in line for line in job["lines"])
+    _, d = call(base, "GET", f"/api/drafts/{job['result']['draft_id']}")
+    assert d["next_step"]["chip"] == "Step 1 of 2" and "fix" not in d["next_step"]["title"].lower()
+
+
+def test_problems_left_say_how_to_fix_them(console):
+    base, root = console
+    job = wait(base, call(base, "POST", "/api/drafts", {"name": "D904_StubbornBroken", "modules": ["acceptance"],
+                                                        "description": "A tiny tool that greets people politely."})[1]["id"])
+    assert job["status"] == "succeeded", job["lines"]
+    assert any("left. The draft page lists" in line for line in job["lines"])
+    draft_id = job["result"]["draft_id"]
+    _, d = call(base, "GET", f"/api/drafts/{draft_id}")
+    step = d["next_step"]
+    # What is wrong, in plain words, where it is, and what to change.
+    assert step["title"].startswith("Step 1 of 2: fix the") and step["tone"] == "warn"
+    assert any("contexts > greeting > model > Greeting" in x and "inside { }" in x for x in step["items"])
+    assert not any("Additional properties" in x for x in step["items"])
+    # How to fix it: one click for Claude, or the file's editor, and the (disabled) approve button after them.
+    labels = [a["label"] for a in step["actions"]]
+    assert labels[0] == "Ask Claude to fix these problems" and step["actions"][0]["path"] == f"/api/drafts/{draft_id}/fix"
+    assert "Edit acceptance/domain.yaml" in labels
+    edit = next(a for a in step["actions"] if a["label"] == "Edit acceptance/domain.yaml")
+    assert edit["link"] == f"/drafts/{draft_id}?edit=acceptance%2Fdomain.yaml"
+    approve = next(a for a in step["actions"] if a["label"] == "Approve the spec and draft the tickets")
+    assert approve["disabled"] and not approve["primary"]
+    assert "Ask Claude to fix these problems" in step["text"] and "Save and check" in step["text"]
+    # The one-click fix asks Claude with exactly these problems.
+    started = call(base, "POST", f"/api/drafts/{draft_id}/fix")[1]
+    assert started["title"] == "Fix the problems in D904_StubbornBroken" and started["expect"]
+    job = wait(base, started["id"])
+    assert job["status"] == "succeeded", job["lines"]
+    _, d = call(base, "GET", f"/api/drafts/{draft_id}")
+    assert d["next_step"]["actions"][0]["label"] == "Ask Claude to fix these problems"   # still stubborn
+    # Fixing the file by hand clears it.
+    good = (root / "work" / "drafts" / draft_id / "acceptance" / "domain.yaml").read_text().replace(
+        "description: The words, a comma and the name.}", 'description: "The words, a comma and the name."}')
+    status, d = call(base, "PUT", f"/api/drafts/{draft_id}/file", {"path": "acceptance/domain.yaml", "raw": good})
+    assert status == 200 and d["next_step"]["title"].startswith("Step 1 of 2: read the acceptance spec")
