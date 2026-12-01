@@ -223,3 +223,97 @@ def test_empty_factory_starts(tmp_path):
         assert [p["name"] for p in call(base, "GET", "/api/projects")[1]] == ["First_Project"]
     finally:
         proc.terminate()
+
+
+# ------------------------------------------------------------------ deleting projects
+
+def make_project(root, name, workspace=None):
+    """A copy of the demo project under another name (and its own workspace)."""
+    d = root / "projects" / name
+    shutil.copytree(Path(__file__).with_name("fixture_project") / "demo", d)
+    text = (d / "project.yaml").read_text().replace("name: demo", f"name: {name}")
+    text = text.replace("../../work/demo-workspace", workspace or f"../../work/{name}-workspace")
+    (d / "project.yaml").write_text(text)
+    (d / "setup_workspace.sh").unlink(missing_ok=True)   # the console creates the repository itself
+    return d
+
+
+def test_delete_project_and_its_code(console):
+    base, root = console
+    d = make_project(root, "doomed")
+    assert wait(base, call(base, "POST", "/api/projects/doomed/setup")[1]["id"])["status"] == "succeeded"
+    ws = root / "work" / "doomed-workspace"
+    assert (ws / ".git").is_dir()
+    _, info = call(base, "GET", "/api/projects/doomed/delete-info")
+    assert info["code"]["deletable"] is True and info["code"]["commits"] == 1 and info["records"] == str(d)
+    # The wrong name deletes nothing.
+    status, refused = call(base, "POST", "/api/projects/doomed/delete", {"confirm": "Doomed", "delete_code": True})
+    assert status == 400 and "Nothing was deleted" in refused["error"] and d.is_dir() and ws.is_dir()
+    status, done = call(base, "POST", "/api/projects/doomed/delete", {"confirm": "doomed", "delete_code": True})
+    assert status == 200 and done["navigate"] == "/", done
+    assert not d.exists() and not ws.exists()
+    trashed = sorted(p.name for p in (root / "work" / "deleted").iterdir())
+    assert any(n.startswith("doomed (factory project) (deleted ") for n in trashed)
+    assert any(n.startswith("doomed (code) (deleted ") for n in trashed)
+    assert call(base, "GET", "/api/projects/doomed")[0] == 404
+    assert "doomed" not in [p["name"] for p in call(base, "GET", "/api/projects")[1]]
+
+
+def test_delete_keeps_code_and_refuses_unsafe_code_paths(console):
+    base, root = console
+    # A project whose workspace is (wrongly) the factory folder itself: its code can never be deleted.
+    d = make_project(root, "risky", workspace="../..")
+    _, info = call(base, "GET", "/api/projects/risky/delete-info")
+    assert info["code"]["deletable"] is False and "factory folder" in info["code"]["why_not"]
+    status, refused = call(base, "POST", "/api/projects/risky/delete", {"confirm": "risky", "delete_code": True})
+    assert status == 400 and "cannot be deleted" in refused["error"] and d.is_dir()
+    status, done = call(base, "POST", "/api/projects/risky/delete", {"confirm": "risky"})
+    assert status == 200 and not d.exists() and (root / "config").is_dir()
+
+
+def test_delete_a_project_that_does_not_load(console):
+    base, root = console
+    d = root / "projects" / "broken"
+    d.mkdir()
+    (d / "project.yaml").write_text("name: [unclosed\n")
+    assert call(base, "GET", "/api/projects/broken")[0] >= 400
+    _, info = call(base, "GET", "/api/projects/broken/delete-info")
+    assert info["code"]["deletable"] is False
+    status, done = call(base, "POST", "/api/projects/broken/delete", {"confirm": "broken"})
+    assert status == 200 and not d.exists()
+
+
+def test_delete_while_claude_is_drafting(tmp_path):
+    """Discarding a draft, or deleting its project, stops Claude first: at any stage."""
+    from console.testing import copy_factory, start_console
+    root = copy_factory(tmp_path / "factory")
+    shutil.copytree(Path(__file__).with_name("fixture_project") / "demo", root / "projects" / "demo")
+    slow = tmp_path / "slow_claude.sh"
+    slow.write_text(f"#!/bin/sh\nsleep 60\nexec {sys.executable} {FAKE}\n")
+    slow.chmod(0o755)
+    base, proc = start_console(root, slow)
+    try:
+        started = call(base, "POST", "/api/drafts", {"name": "D902_Slow", "description": "A tool that takes a while to draft."})[1]
+        draft_id = started["meta"]["draft_id"]
+        time.sleep(1)
+        assert call(base, "GET", f"/api/jobs/{started['id']}")[1]["status"] == "running"
+        assert call(base, "POST", f"/api/drafts/{draft_id}/save")[0] == 400   # still being written
+        t0 = time.time()
+        assert call(base, "DELETE", f"/api/drafts/{draft_id}")[0] == 200
+        assert time.time() - t0 < 10
+        job = call(base, "GET", f"/api/jobs/{started['id']}")[1]
+        assert job["status"] == "failed" and any("Stopped" in line for line in job["lines"])
+        assert call(base, "GET", f"/api/drafts/{draft_id}")[0] == 404
+
+        started = call(base, "POST", "/api/projects/demo/draft-batch",
+                       {"description": "Add a median function to the stats module."})[1]
+        time.sleep(1)
+        _, info = call(base, "GET", "/api/projects/demo/delete-info")
+        assert info["running"] == ["Draft a new batch for demo"] and info["drafts"] == 1
+        status, done = call(base, "POST", "/api/projects/demo/delete", {"confirm": "demo"})
+        assert status == 200 and any(line.startswith("Stopped what was running") for line in done["done"]), done
+        assert call(base, "GET", f"/api/jobs/{started['id']}")[1]["status"] == "failed"
+        assert not (root / "projects" / "demo").exists()
+        assert not any((root / "work" / "drafts").iterdir())
+    finally:
+        proc.terminate()

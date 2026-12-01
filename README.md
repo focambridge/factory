@@ -97,6 +97,15 @@ do next, with the button that does it.
 **Your projects are yours:** the `projects/` folder is not shared through git,
 so the projects you make stay on your machine.
 
+**Deleting a project:** at any stage, from the project's **Settings** tab (or
+from its page, if its settings no longer load). It removes the project's
+tickets, settings, runs, evidence, drafts and the factory's working copies,
+stopping anything running for it first. Its code repository is kept unless you
+tick "Also delete the code repository". You type the project's name to
+confirm, and the folders go to the Trash, so you can get them back until you
+empty it. A draft that has not been saved yet is thrown away with **Discard
+draft**, even while Claude is still writing it.
+
 **Where things go:** each project's code is created in its own git repository
 next to the factory folder (for example `../My_Project`). The factory folder
 keeps the tickets, settings, run records and the evidence for every ticket.

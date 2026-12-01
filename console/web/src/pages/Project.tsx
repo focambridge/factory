@@ -7,6 +7,7 @@ import { JobPanel } from "../components/JobPanel";
 import { FileViewer } from "../components/FileViewer";
 import { ModuleTab } from "../components/ModuleBlocks";
 import { NextStep } from "../components/NextStep";
+import { DeleteProject } from "../components/DeleteProject";
 import { ReportLink } from "../components/ReportCard";
 import {
   Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, money, Note, PathRow, RunChip, StatusChip, useToast, when,
@@ -27,7 +28,23 @@ export function ProjectPage() {
   const { data: next, reload: reloadNext } = useApi<any>(`${projectPath(project)}/next`, 5000);
   const base = `/p/${encodeURIComponent(project)}`;
   const refresh = () => { reload(); reloadNext(); };
-  if (error) return <ErrorNote error={error} />;
+  if (error)
+    return (
+      <div>
+        <Crumbs items={[["Projects", "/"], [project, null]]} />
+        <div className="page-head"><div><h1>{project}</h1></div></div>
+        <div className="card next-step tone-border-bad">
+          <div className="small next-step-label">Needs your attention</div>
+          <h2 style={{ margin: "2px 0 6px" }}>This project cannot be opened</h2>
+          <p>{error}</p>
+          <p className="small">
+            Fix its <code>project.yaml</code> (in the factory's <code>projects/{project}</code> folder) and reload this
+            page, or delete the project below.
+          </p>
+        </div>
+        <DeleteProject project={project} />
+      </div>
+    );
   if (!p) return <Loading />;
   return (
     <div>
@@ -476,6 +493,7 @@ function Settings({ p, reload }: { p: any; reload: () => void }) {
           onSave={(raw) => api.put(`${projectPath(p.name)}/units/${encodeURIComponent(u.name)}/unit-yaml`, { raw }).then(reload)}
         />
       ))}
+      <DeleteProject project={p.name} />
     </div>
   );
 }

@@ -59,6 +59,17 @@ export function DraftPage() {
 
       <NextStep step={job ? null : d.next_step} job={job} onJob={setJob} onChanged={reload}
         onJobDone={() => { setJob(null); reload(); }} />
+      {(job || d.next_step?.job) && !d.saved && (
+        <div className="row small" style={{ marginTop: -6, marginBottom: 14 }}>
+          <span className="muted">Changed your mind?</span>
+          <button className="btn btn-sm btn-danger"
+            onClick={() => { if (window.confirm("Stop Claude and discard this draft?")) api.del(path).then(() => navigate("/")).catch((e) => setErr(e.message)); }}>
+            Stop Claude and discard this draft
+          </button>
+          <span className="muted">Takes a few seconds.</span>
+        </div>
+      )}
+      {(job || d.next_step?.job) && <ErrorNote error={err} />}
 
       {d.summary && (
         <div className="card">

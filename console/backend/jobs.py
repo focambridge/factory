@@ -12,6 +12,7 @@ from __future__ import annotations
 import itertools
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -51,6 +52,8 @@ class Job:
     expect_max: int = 0       # seconds; past this the console says it is taking longer than usual
     then: str = ""            # what happens when it finishes, and what the person does next
     limit: str = ""           # when it gives up by itself
+    procs: list = field(default_factory=list)   # processes it is waiting on (so it can be stopped)
+    stop_requested: str = ""  # why it was asked to stop, if it was
 
     def log(self, text: str) -> None:
         for line in str(text).splitlines() or [""]:
@@ -126,6 +129,9 @@ def _start(kind: str, title: str, project: str | None, work: Callable[[Job], Non
             job.log(f"ERROR: {exc}")
             job.status = "failed"
         finally:
+            if job.stop_requested:
+                job.status = "failed"
+                job.log(f"Stopped: {job.stop_requested}")
             job.finished = time.time()
 
     threading.Thread(target=target, daemon=True).start()
@@ -134,12 +140,52 @@ def _start(kind: str, title: str, project: str | None, work: Callable[[Job], Non
 
 def _stream(job: Job, cmd: list, cwd: Path, env: dict | None = None) -> int:
     job.log("$ " + " ".join(str(c) for c in cmd))
+    if job.stop_requested:
+        return 3
+    # Its own process group, so stopping the job also stops what it started (e.g. Claude).
     proc = subprocess.Popen([str(c) for c in cmd], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1, env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})})
-    assert proc.stdout is not None
-    for line in proc.stdout:
-        job.lines.append(line.rstrip("\n"))
-    return proc.wait()
+                            text=True, bufsize=1, env={**os.environ, "PYTHONUNBUFFERED": "1", **(env or {})},
+                            start_new_session=True)
+    job.procs.append(proc)
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            job.lines.append(line.rstrip("\n"))
+        return proc.wait()
+    finally:
+        job.procs.remove(proc)
+
+
+def stop(job: Job, reason: str) -> None:
+    """Ask a running job to stop: its processes (and theirs) are ended, and it finishes as stopped."""
+    if job.status != "running":
+        return
+    job.stop_requested = reason
+    for proc in list(job.procs):
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except (OSError, AttributeError):
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+
+def stop_and_wait(running_jobs: list, reason: str, timeout: float = 15) -> list:
+    """Stop these jobs and wait until they have finished. Returns the ones still running."""
+    for job in running_jobs:
+        stop(job, reason)
+    end = time.time() + timeout
+    while time.time() < end and any(j.status == "running" for j in running_jobs):
+        time.sleep(0.2)
+    left = [j for j in running_jobs if j.status == "running"]
+    for job in left:   # still going: end it for good
+        for proc in list(job.procs):
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, AttributeError):
+                pass
+    return left
 
 
 # ------------------------------------------------------------------- runs

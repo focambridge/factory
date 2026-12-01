@@ -69,6 +69,10 @@ questions; when you add a background job, give it `expect`, `then` and `limit`.
 - **Build**: create the project's repository, run a batch (Claude, or the
   fixture / noop builders for testing), follow progress, approve at pauses,
   see why a ticket failed, merge finished work.
+- **Delete**: a project at any stage (Settings tab, or the page of a project
+  that no longer loads): stops what is running, removes its records, drafts and
+  working copies, and optionally its code repository (only when that is safe),
+  into the Trash. Drafts can be discarded even while Claude is writing them.
 - **Outputs**: where the code, artifacts and settings are, with Show in Finder,
   a file browser for the project repository, and its recent history.
 - **Report cards**: each run's PDF report card, from the batch page (with a
@@ -91,6 +95,7 @@ console/backend/             Python API (standard library HTTP server)
   factory.py                 reads projects, tickets, runs, artifacts; edits files
   jobs.py                    background jobs: runs, resumes, merges, repository set-up; each says how long it takes
   nextstep.py                what to do next on a project or draft (the banner at the top of those pages)
+  deleting.py                deleting a project at any stage (to the Trash)
   drafts.py                  Claude drafting of projects and batches
   planning_guide.md          the rules Claude follows when drafting
   http.py                    routes, including the routes modules add

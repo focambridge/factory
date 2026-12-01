@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import drafts, factory as fx, jobs, nextstep
+from . import deleting, drafts, factory as fx, jobs, nextstep
 from .factory import BadRequest, NotFound, modules
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -74,6 +74,16 @@ def _project(req, q, body, p):
 @route("GET", "/api/projects/{p}/next")
 def _project_next(req, q, body, p):
     return nextstep.for_project(p)
+
+
+@route("GET", "/api/projects/{p}/delete-info")
+def _delete_info(req, q, body, p):
+    return deleting.delete_info(p)
+
+
+@route("POST", "/api/projects/{p}/delete")
+def _delete_project(req, q, body, p):
+    return deleting.delete_project(p, str(body.get("confirm", "")), bool(body.get("delete_code")))
 
 
 @route("PUT", "/api/projects/{p}/project-yaml")

@@ -181,12 +181,22 @@ def call_claude(prompt: str, job) -> str:
             cmd += ["--model", str(builder.model)]
     job.log("Asking Claude to draft the plan. This usually takes 2 to 6 minutes.")
     start = time.time()
+    if getattr(job, "stop_requested", ""):
+        raise BadRequest("stopped before Claude was asked")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, env=env, cwd=FACTORY_ROOT)
+                            text=True, env=env, cwd=FACTORY_ROOT, start_new_session=True)
+    if hasattr(job, "procs"):
+        job.procs.append(proc)
     proc.stdin.write(prompt)
     proc.stdin.close()
     while proc.poll() is None:
-        time.sleep(5)
+        for _ in range(10):   # check every half second, so a stop request is quick
+            time.sleep(0.5)
+            if proc.poll() is not None:
+                break
+        if getattr(job, "stop_requested", ""):
+            proc.kill()
+            raise BadRequest(f"stopped: {job.stop_requested}")
         elapsed = int(time.time() - start)
         if elapsed % 30 < 5:
             job.log(f"  still working ({elapsed // 60}m {elapsed % 60:02d}s)")
@@ -194,6 +204,8 @@ def call_claude(prompt: str, job) -> str:
             proc.kill()
             raise BadRequest(f"Claude did not finish within {DRAFT_TIMEOUT // 60} minutes")
     out, err = proc.stdout.read(), proc.stderr.read()
+    if proc in getattr(job, "procs", []):
+        job.procs.remove(proc)
     if proc.returncode != 0 and not out.strip():
         raise BadRequest(f"Claude exited with code {proc.returncode}: {err.strip()[-500:]}")
     try:
@@ -591,6 +603,11 @@ def save_draft(draft_id: str) -> dict:
 
 
 def discard_draft(draft_id: str) -> dict:
+    """Throw a draft away, at any stage: if Claude is still writing it, Claude is stopped first."""
+    from . import jobs
     d = _draft_dir(draft_id)
-    shutil.rmtree(d)
+    left = jobs.stop_and_wait(jobs.running(draft_id=draft_id), "the draft was discarded")
+    if left:
+        raise BadRequest("Claude did not stop. Nothing was discarded; try again in a moment.")
+    shutil.rmtree(d, ignore_errors=True)
     return {"discarded": draft_id}

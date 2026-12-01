@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useApi } from "../hooks";
 import { Explain, Loading, Note, RunChip, when } from "../components/ui";
 
@@ -26,8 +26,20 @@ export function Flow() {
 export function HomePage() {
   const { data, error } = useApi<any[]>("/api/projects");
   const { data: config } = useApi<any>("/api/config");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const deleted = (location.state as any)?.deleted;
   return (
     <div>
+      {deleted && (
+        <Note tone="good">
+          <b>Deleted {deleted.deleted}.</b>
+          <ul className="clean small" style={{ margin: "6px 0" }}>
+            {deleted.done.map((line: string) => <li key={line}>{line}</li>)}
+          </ul>
+          <button className="btn btn-sm" onClick={() => navigate("/", { replace: true, state: null })}>Close</button>
+        </Note>
+      )}
       <div className="page-head">
         <div>
           <h1>Factory console</h1>
@@ -79,7 +91,10 @@ export function HomePage() {
               {p.last_run && <RunChip status={p.last_run.status} />}
             </div>
             {p.error ? (
-              <Note tone="bad">{p.error}</Note>
+              <>
+                <Note tone="bad">{p.error}</Note>
+                <div className="small next-line"><b>Next:</b> open it to fix its settings, or delete it</div>
+              </>
             ) : (
               <>
                 <p className="muted small" style={{ margin: "6px 0 10px" }}>
