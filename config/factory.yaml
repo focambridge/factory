@@ -56,6 +56,19 @@ reports:
   max_turns: 30
   timeout_seconds: 600
 
+# What a completed run adds to the project's repository, as one more commit on the run's branch
+# (it reaches the base branch with the tickets when you merge). Paused and failed runs add nothing.
+repository:
+  report_card: true            # the report card, as <report_folder>/<run-id>.pdf
+  report_folder: report-cards  # repository folder for report cards
+  readme: true                 # a highlighted block at the top of README.md linking the latest report card
+                               #   and any built output; replaced on every completed run
+  # A unit's built output is added too when its unit.yaml has `publish:`, e.g.
+  #   publish:
+  #     output: dist           # folder the unit's build makes
+  #     to: docs               # repository folder it is copied to (default site/<unit>)
+  # The unit's build command runs first, so the copy matches the last ticket's commit.
+
 # The claude builder: Claude Code run headless (`claude -p`) in the unit folder.
 builder:
   auth: subscription           # subscription | api_key  (override with run_batch --auth)

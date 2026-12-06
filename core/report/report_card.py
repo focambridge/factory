@@ -74,6 +74,13 @@ def git(repo: Path, *args) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
+def code_commit(state: dict) -> str:
+    """The commit the tickets' code ends at: the last ticket's commit. A completed run's branch may end
+    one commit later, with the report card and built output added for the repository
+    (core/runner/publish.py); the code, and so Claude's cached narrative, belong to the ticket's commit."""
+    return next((t.get("commit") for t in reversed(state.get("tickets") or []) if t.get("commit")), "")
+
+
 def make(project, state: dict, rs: ReportSettings, claude: narrative.ClaudeSettings | None,
          log=print, fresh: bool = False) -> dict:
     """Make the report for a run record. Returns {"pdf", "made", "narrative", "cost_usd"} (pdf relative to the
@@ -86,8 +93,7 @@ def make(project, state: dict, rs: ReportSettings, claude: narrative.ClaudeSetti
     temporary = None
     if not worktree.is_dir() and proj.is_git_repo(project.workspace) and state.get("branch"):
         # The run's worktree has gone (e.g. after merging): read the branch from a temporary checkout.
-        commit = git(project.workspace, "rev-parse", "--verify", "-q", state["branch"]) or \
-            next((t.get("commit") for t in reversed(state.get("tickets") or []) if t.get("commit")), "")
+        commit = code_commit(state) or git(project.workspace, "rev-parse", "--verify", "-q", state["branch"])
         if commit:
             temporary = Path(tempfile.mkdtemp(prefix="report-")) / "checkout"
             if subprocess.run(["git", "-C", str(project.workspace), "worktree", "add", "--detach", "-q",
@@ -96,7 +102,7 @@ def make(project, state: dict, rs: ReportSettings, claude: narrative.ClaudeSetti
             else:
                 temporary = None
     try:
-        commit = git(worktree, "rev-parse", "HEAD") if worktree.is_dir() else None
+        commit = (code_commit(state) or git(worktree, "rev-parse", "HEAD")) if worktree.is_dir() else None
         if claude is not None:
             log("Making the report card: Claude is reading the code (usually one to three minutes)...")
         data.narrative, data.narrative_note, cost = narrative.narrative_for(

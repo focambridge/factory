@@ -24,6 +24,17 @@
         "constraints": {"type": "array", "items": {"type": "object"}}
       }
     },
+    "publish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["output"],
+      "description": "What a completed run copies into the repository beside its report card (core/runner/publish.py).",
+      "properties": {
+        "output": {"type": "string", "minLength": 1, "description": "Folder inside the unit that its build makes, e.g. dist."},
+        "to": {"type": "string", "minLength": 1, "description": "Repository folder it is copied to, outside every unit folder. Default: site/<unit>."},
+        "command": {"type": "string", "minLength": 1, "description": "Command run from the unit folder to make the output first. Default: the unit's build command, if it has one."}
+      }
+    },
     "contracts": {
       "type": "object",
       "additionalProperties": false,

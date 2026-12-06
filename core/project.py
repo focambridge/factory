@@ -136,6 +136,8 @@ class Unit:
     uses: list
     services: list
     source: Path
+    # What a completed run copies into the repository: {"output", "to", "command"} or None.
+    publish: dict | None = None
 
     @property
     def label(self) -> str:
@@ -223,6 +225,17 @@ def load_unit(unit_dir: Path, project_platform: str, unit_schema: Path) -> Unit:
     if path and escapes(path):
         raise ProjectError(f"{source}: path {raw!r} must stay inside the repository")
     contracts = data.get("contracts") or {}
+    publish = None
+    if data.get("publish"):
+        raw_pub = data["publish"]
+        output = str(raw_pub["output"]).strip().strip("/")
+        to = str(raw_pub.get("to") or f"site/{name}").strip().strip("/")
+        if not output or output in (".",) or escapes(output):
+            raise ProjectError(f"{source}: publish.output {raw_pub['output']!r} must be a folder inside the unit")
+        if not to or to in (".",) or escapes(to) or PurePosixPath(to).parts[0] == ".git":
+            raise ProjectError(f"{source}: publish.to {raw_pub.get('to')!r} must be a folder inside the repository, "
+                               "not its root")
+        publish = {"output": output, "to": to, "command": raw_pub.get("command")}
     return Unit(
         name=name, kind=kind, dir=unit_dir, path=path,
         packaging=data.get("packaging", "none"),
@@ -232,6 +245,7 @@ def load_unit(unit_dir: Path, project_platform: str, unit_schema: Path) -> Unit:
         uses=list(contracts.get("uses") or []),
         services=list(data.get("services") or []),
         source=source,
+        publish=publish,
     )
 
 
@@ -295,6 +309,20 @@ def check_project(project: Project) -> tuple:
         for p2, n2 in placed[i + 1:]:
             if p2 == p1 or p2.startswith(p1 + "/"):
                 errors.append(f"units {n1} and {n2} overlap in the repository ({p1}, {p2})")
+
+    # A unit's published copy lives outside every unit folder, so no ticket's scope ever covers it.
+    published = {}
+    for u in units.values():
+        if not u.publish:
+            continue
+        to = u.publish["to"]
+        if to in published:
+            errors.append(f"units {published[to]} and {u.name} both publish to {to}/")
+        published[to] = u.name
+        for other in units.values():
+            if other.path and (to == other.path or to.startswith(other.path + "/") or other.path.startswith(to + "/")):
+                errors.append(f"unit {u.name} publishes to {to}/, which overlaps unit {other.name} ({other.path}/): "
+                              "choose a folder outside every unit, e.g. docs or site/" + u.name)
 
     for u in units.values():
         names = [c.name for c in u.provides]

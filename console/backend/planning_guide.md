@@ -44,6 +44,16 @@ the batch. So tickets must be small, concrete and verifiable by commands.
     --disable-pip-version-check -e ".[dev]"`, `test: .venv/bin/python -m pytest -q`.
 - `defaults.constraints` for rules every ticket follows (no secrets in code, tests
   never call the network or a model, content suitable for the audience, etc.).
+- `publish` (top level, not under defaults) when the unit builds something
+  people host or download, such as a web app's `dist/`. When a run completes,
+  the factory copies it into the repository beside the run's report card:
+  ```
+  publish:
+    output: dist
+    to: docs
+  ```
+  `output` is the folder the unit's build command makes (it must be in
+  `seed/.gitignore`); `to` is a repository folder outside every unit folder.
 - Never put credentials in any file. Commands must not need cloud credentials.
 
 ## Tickets

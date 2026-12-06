@@ -61,7 +61,24 @@ python3 -m venv .venv
 ```
 
 The console opens at http://localhost:8765. Leave that Terminal window open
-while you use it; Ctrl+C stops it.
+while you use it. **Ctrl+C** stops it (Ctrl+Z only pauses it, and a paused
+console keeps the port busy).
+
+The `python3 -m venv` and `pip install` lines are a one-time setup (run `pip
+install` again only if `requirements.txt` changes). After that, start the
+console from the factory folder with just:
+
+```
+.venv/bin/python console/server.py
+```
+
+If a console is already running, or was paused with Ctrl+Z, it says so. To
+stop that one and start a new one in its place (for example after pulling new
+code), run:
+
+```
+.venv/bin/python console/server.py --restart
+```
 
 ### Step 3. Make your first project
 
@@ -93,6 +110,8 @@ do next, with the button that does it.
 | The Draft button is grey | The line under the button says what is missing: usually a space in the name, or a description under 30 characters. |
 | A yellow note: *Claude Code is not installed on this computer* | The console cannot find `claude`. Do step 1, then stop the console (Ctrl+C) and start it again from a new Terminal window. |
 | Drafting starts, then fails | Run `claude` in Terminal. If it asks you to log in, do so, type `/exit`, and draft again. |
+| Terminal says the console *is already running*, or *Address already in use* | An older console is still running, or was paused with Ctrl+Z. Run `.venv/bin/python console/server.py --restart`: it stops the old one and starts this one. |
+| A yellow note: *The factory's code has changed since this console started* | The console is running the old code (for example after a `git pull`). Run `.venv/bin/python console/server.py --restart`, then reload the page. |
 
 **Your projects are yours:** the `projects/` folder is not shared through git,
 so the projects you make stay on your machine.
@@ -138,6 +157,31 @@ with those parts from the README and the project's settings. To make one again:
 
 (`--run <run-id>` for an older run, `--no-claude` to skip Claude.)
 `run_batch.py --no-report`, or `reports.auto: false`, turns them off.
+
+### In the project's repository
+
+When a run **completes**, the factory adds one more commit to the run's
+branch, so these reach the base branch with the tickets when you merge:
+
+- `report-cards/<run-id>.pdf`: the run's report card.
+- The unit's **built output**, if its `unit.yaml` says what to publish: for
+  example a web app's `dist/` copied to `docs/`, ready for GitHub Pages or any
+  static host. The unit's build command runs first, so the copy matches the
+  last ticket's code.
+- A highlighted block at the top of the repository's `README.md` linking the
+  latest report card and the built output. A README is made if there is none;
+  later runs replace the block, never repeat it.
+
+```yaml
+# services/web/unit.yaml
+publish:
+  output: dist     # the folder the unit's build makes
+  to: docs         # where it goes in the repository (default site/<unit>)
+```
+
+The `to` folder must be outside every unit's folder. Paused and failed runs add
+nothing, so they can still be resumed. Turn parts off under `repository:` in
+`config/factory.yaml`.
 
 ## Optional modules
 
@@ -270,7 +314,7 @@ schema/                 ticket, project and unit JSON Schemas; ticket template
 templates/project/      a project to copy for new projects
 core/project.py         project model shared by the gate and the runner
 core/ticket_check/      Definition-of-Ready gate (dor_check.py)
-core/runner/            batch runner (run_batch.py) and builders
+core/runner/            batch runner (run_batch.py), builders, and what a completed run adds to the repository (publish.py)
 core/report/            PDF report cards (report_card.py; content, narrative, diagram, pdf)
 core/modules.py         loads optional modules and defines their hooks
 modules/                optional modules, e.g. acceptance/

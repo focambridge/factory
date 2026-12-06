@@ -32,6 +32,13 @@ Whenever a run stops (completed, paused for approval, or failed) it makes a PDF
 report card, projects/<project>/reports/<run-id>.pdf (config reports; see
 core/report/report_card.py). --no-report skips it.
 
+When a run completes, one more commit on its branch adds the run's results to
+the project's repository (config repository; see core/runner/publish.py): the
+report card as report-cards/<run-id>.pdf, the unit's built output if its
+unit.yaml has `publish:` (for example dist/ copied to docs/), and a highlighted
+block at the top of README.md linking them. They reach the base branch with the
+tickets when you merge. Paused and failed runs add nothing.
+
 Optional modules the project uses (project.yaml `modules:`) can add to this:
 files committed when the run starts, phases within an attempt (for example
 tests first, then code), extra checks after the commands, and spend limits.
@@ -68,6 +75,7 @@ if str(FACTORY_ROOT) not in sys.path:
 from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
 from core.report import report_card  # noqa: E402
+from core.runner import publish as repo_publish  # noqa: E402
 from core.runner.builders import BUILDERS, BuildContext, BuilderError, make_builder  # noqa: E402
 from core.ticket_check import dor_check  # noqa: E402
 
@@ -142,6 +150,7 @@ class Settings:
     strip_env_prefixes: list
     set_env: dict
     reports: object = None      # core.report.report_card.ReportSettings
+    repository: object = None   # core.runner.publish.RepoSettings
 
 
 def load_settings(config: dict, root: Path) -> Settings:
@@ -161,6 +170,7 @@ def load_settings(config: dict, root: Path) -> Settings:
             strip_env_prefixes=[str(p) for p in runner.get("strip_env_prefixes") or []],
             set_env={str(k): str(v) for k, v in (runner.get("set_env") or {}).items()},
             reports=report_card.settings_from(config),
+            repository=repo_publish.settings_from(config),
         )
     except (KeyError, TypeError, ValueError, re.error) as exc:
         raise RunnerError(f"config: runner settings missing or malformed: {exc}") from exc
@@ -718,6 +728,9 @@ def print_summary(state: dict) -> None:
         print(f"  {t['sequence']:>4}  {t['id']:<10} {t['status']:<18} attempts {t['attempts']}  {commit}{cost}")
     for w in state.get("warnings") or []:
         print(f"  [warning] {w}")
+    added = state.get("repository") or {}
+    if added.get("commit"):
+        print(f"  added    {', '.join(added['files'])} (commit {added['commit'][:8]})")
     print(f"  branch   {state['branch']}")
     print(f"  worktree {state['worktree']}")
     print(f"  commits  git -C {shown(state['workspace'])} log --oneline "
@@ -736,6 +749,37 @@ def report(state: dict, project: proj.Project, settings: Settings, builder) -> N
         state["report"] = info
         save_state(project, state)
         print(f"\nReport card: {shown(project.dir / info['pdf'])}")
+
+
+def add_to_repository(state: dict, project: proj.Project, unit: proj.Unit, settings: Settings) -> None:
+    """For a completed run: commit its report card, the unit's built output (unit.yaml publish) and the
+    README block on the run's branch, so they arrive with the tickets on merge. Never stops the run."""
+    if settings.repository is None:
+        return
+    report_info = state.get("report") or {}
+    pdf = project.dir / report_info["pdf"] if report_info.get("pdf") else None
+    logs = project.dir / getattr(settings.reports, "folder", "reports") / ".logs"
+
+    def build(command: str, cwd: Path) -> bool:
+        print(f"\nBuilding {unit.label} for the repository copy: {command}", flush=True)
+        result = run_command("publish build", command, cwd, logs / f"{state['run_id']}.publish-build.log",
+                             project.dir, settings, {})
+        return result["status"] == "pass"
+
+    try:
+        result = repo_publish.publish(state, project, unit, settings.repository, pdf, build=build,
+                                      commit_identity=(settings.commit_name, settings.commit_email))
+    except Exception as exc:  # noqa: BLE001  (the tickets' work is done; this must not lose it)
+        result = {"commit": None, "files": [], "warnings": [f"could not add the run's results to the repository: {exc}"]}
+    if not result:
+        return
+    state["repository"] = result
+    if result["warnings"]:
+        state["warnings"] = list(state.get("warnings") or []) + result["warnings"]
+    save_state(project, state)
+    if result["commit"]:
+        print(f"\nAdded to the repository on {state['branch']}: {', '.join(result['files'])} "
+              f"(commit {result['commit'][:8]})")
 
 
 def pause(state: dict, project: proj.Project, entry: dict, settings: Settings | None = None, builder=None) -> int:
@@ -787,6 +831,7 @@ def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: pro
     state.update(status="completed", finished=now(), warnings=unit_warnings(unit, Path(state["worktree"])))
     save_state(project, state)
     report(state, project, settings, builder)
+    add_to_repository(state, project, unit, settings)
     print_summary(state)
     print(f"\nReview, then merge to mark these tickets done for other batches:\n"
           f"  git -C {shown(state['workspace'])} merge {state['branch']}")

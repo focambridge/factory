@@ -44,6 +44,11 @@ defaults:
   # constraints:           # added to every ticket's constraints
   #   - {category: dependency, statement: "No new third-party packages without a ticket saying so."}
 
+# What a completed run copies into the repository beside its report card, e.g. a web app's build.
+# publish:
+#   output: dist           # the folder the unit's build command makes (keep it in .gitignore)
+#   to: docs               # repository folder, outside every unit folder (default site/<unit>)
+
 # Contracts: how this service talks to others. Other units depend only on these.
 # contracts:
 #   provides:
