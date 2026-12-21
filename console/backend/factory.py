@@ -93,6 +93,8 @@ def public_config() -> dict:
         "builder": {
             "auth": builder.get("auth", "subscription"),
             "model": claude.get("model"),
+            "small_model": claude.get("small_model"),
+            "small_sizes": [str(x) for x in claude.get("small_sizes") or []],
             "max_turns": claude.get("max_turns"),
             "timeout_seconds": claude.get("timeout_seconds"),
             "max_cost_usd_per_ticket": claude.get("max_cost_usd_per_ticket"),
@@ -170,6 +172,28 @@ def runs(project: proj.Project) -> list:
     return out
 
 
+def _build_seconds(state: dict, ticket: dict):
+    """A ticket's build time in a run: from the run record, or (runs from before it was recorded) from the
+    ticket's report, when that report is of this run."""
+    if isinstance(ticket.get("build_seconds"), (int, float)):
+        return ticket["build_seconds"]
+    if not ticket.get("attempts") or not state.get("project"):
+        return None
+    try:
+        r = json.loads((projects_dir() / state["project"] / "artifacts" / ticket["id"] / "report.json").read_text())
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if r.get("run_id") != state.get("run_id"):
+        return None
+    total = 0.0
+    for a in r.get("attempts") or []:
+        try:
+            total += (dt.datetime.fromisoformat(a["finished"]) - dt.datetime.fromisoformat(a["started"])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            continue
+    return round(total) or None
+
+
 def _run_summary(state: dict) -> dict:
     return {
         "run_id": state.get("run_id"),
@@ -181,7 +205,8 @@ def _run_summary(state: dict) -> dict:
         "builder": state.get("builder"),
         "started": state.get("started"),
         "finished": state.get("finished"),
-        "tickets": [{k: t.get(k) for k in ("id", "status", "attempts", "commit", "cost_usd", "sequence")}
+        "tickets": [{**{k: t.get(k) for k in ("id", "status", "attempts", "commit", "cost_usd", "sequence")},
+                     "build_seconds": _build_seconds(state, t)}
                     for t in state.get("tickets", [])],
         "warnings": state.get("warnings") or [],
         "report": state.get("report"),

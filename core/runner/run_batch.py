@@ -3,7 +3,8 @@
 
 Usage:
     python core/runner/run_batch.py projects/<project>/<services|integrations>/<unit>/tickets/<batch>
-        [--builder claude|fixture|noop] [--auth subscription|api_key] [--max-attempts N]
+        [--builder claude|fixture|noop] [--auth subscription|api_key] [--small-tickets XS|XS,S|none]
+        [--max-attempts N]
     python core/runner/run_batch.py <batch> --resume RUN_ID [--approve TICKET-ID ...]
 
 A project is one git repository (project.yaml names it) made of units:
@@ -680,7 +681,10 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
     if getattr(builder, "name", "") == "claude" and report["attempts"]:
         record_build_time(settings, {"at": report["finished"], "project": project.name, "unit": unit.name,
                                      "ticket": entry["id"], "run": state["run_id"], "status": status,
-                                     "attempts": len(report["attempts"]), "seconds": report["build_seconds"]})
+                                     "attempts": len(report["attempts"]), "seconds": report["build_seconds"],
+                                     "size": str((ticket.get("size") or {}).get("estimate") or ""),
+                                     "models": [(a.get("build") or {}).get("model") for a in report["attempts"]],
+                                     "cost_usd": report["cost_usd"]})
     return status
 
 
@@ -1033,6 +1037,10 @@ def run(args) -> int:
     options = dict(config.get("builder") or {})
     if args.auth:
         options["auth"] = args.auth
+    if args.small_tickets is not None:
+        sizes = [] if args.small_tickets.lower() in ("", "none") else [x.strip().upper() for x in
+                                                                        args.small_tickets.split(",") if x.strip()]
+        options["claude"] = {**(options.get("claude") or {}), "small_sizes": sizes}
     try:
         builder = make_builder(args.builder or settings.builder, options, settings.strip_env_prefixes)
         builder.preflight()
@@ -1061,6 +1069,9 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--builder", help=f"override runner.builder ({', '.join(sorted(BUILDERS))})")
     parser.add_argument("--auth", choices=["subscription", "api_key"],
                         help="how the claude builder signs in (overrides builder.auth)")
+    parser.add_argument("--small-tickets", metavar="SIZES",
+                        help="claude builder: build the first attempt of tickets of these sizes (XS or XS,S) with "
+                             "builder.claude.small_model; none: every ticket with the usual model")
     parser.add_argument("--max-attempts", type=int, help="override runner.max_attempts")
     parser.add_argument("--no-report", action="store_true", help="do not make the PDF report card")
     parser.add_argument("--config", type=Path, help="factory config file (default: config/factory.yaml)")

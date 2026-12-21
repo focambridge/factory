@@ -191,7 +191,8 @@ def stop_and_wait(running_jobs: list, reason: str, timeout: float = 15) -> list:
 
 # ------------------------------------------------------------------- runs
 
-def start_run(name: str, unit: str, batch: str, builder: str | None, auth: str | None) -> Job:
+def start_run(name: str, unit: str, batch: str, builder: str | None, auth: str | None,
+              small: str | None = None) -> Job:
     project = fx.load(name)
     d = fx.batch_dir(project, unit, batch)
     if not proj.is_git_repo(project.workspace):
@@ -201,6 +202,8 @@ def start_run(name: str, unit: str, batch: str, builder: str | None, auth: str |
         cmd += ["--builder", builder]
     if auth:
         cmd += ["--auth", auth]
+    if small:
+        cmd += ["--small-tickets", small]
     return _start("run", f"Build {unit}/{batch}", name,
                   lambda job: _finish_run(job, _stream(job, cmd, FACTORY_ROOT)),
                   {"unit": unit, "batch": batch, "builder": builder, "auth": auth,
@@ -208,7 +211,7 @@ def start_run(name: str, unit: str, batch: str, builder: str | None, auth: str |
 
 
 def start_resume(name: str, unit: str, batch: str, run_id: str, approve: list, builder: str | None,
-                 auth: str | None) -> Job:
+                 auth: str | None, small: str | None = None) -> Job:
     project = fx.load(name)
     d = fx.batch_dir(project, unit, batch)
     cmd = [sys.executable, FACTORY_ROOT / "core" / "runner" / "run_batch.py", d, "--resume", run_id]
@@ -218,6 +221,8 @@ def start_resume(name: str, unit: str, batch: str, run_id: str, approve: list, b
         cmd += ["--builder", builder]
     if auth:
         cmd += ["--auth", auth]
+    if small:
+        cmd += ["--small-tickets", small]
     title = f"Continue {unit}/{batch}" + (f", approving {', '.join(approve)}" if approve else "")
 
     def work(job: Job):

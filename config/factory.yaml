@@ -106,6 +106,9 @@ builder:
   claude:
     command: claude            # path to the Claude Code CLI
     model: sonnet              # alias (sonnet, opus) or a full model id
+    small_model: haiku         # a smaller, faster model for the first attempt of the smallest tickets ...
+    small_sizes: []            # ... of these sizes: [] (off), [XS], or [XS, S]. A retry always uses `model`.
+                               #   The batch page can choose for one run; each ticket's report says which built it.
     max_turns: 40              # per attempt
     timeout_seconds: 1200      # per attempt
     max_cost_usd_per_ticket: 5.00   # no more attempts once spent, whenever Claude Code reports a cost

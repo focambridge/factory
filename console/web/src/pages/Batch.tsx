@@ -22,6 +22,7 @@ export function BatchPage() {
   const { data: ws, reload: reloadWs } = useApi<any>(`${projectPath(project)}/workspace`);
   const [builder, setBuilder] = useState("");
   const [auth, setAuth] = useState("");
+  const [small, setSmall] = useState("");   // the smallest tickets' first attempt: none, XS or XS,S
   const [err, setErr] = useState<string | null>(null);
   const base = `/p/${encodeURIComponent(project)}`;
   const here = `${base}/u/${encodeURIComponent(unit)}/b/${encodeURIComponent(batch)}`;
@@ -44,7 +45,10 @@ export function BatchPage() {
   if (!b) return <Loading />;
 
   const run = b.latest_run;
-  const opts = { builder: builder || undefined, auth: auth || undefined };
+  const opts = { builder: builder || undefined, auth: auth || undefined, small_tickets: small || undefined };
+  const model = config?.builder?.model || "sonnet";
+  const smallModel = config?.builder?.small_model || "haiku";
+  const smallNow = (config?.builder?.small_sizes || []).join(" and ");
   // The card at the top always says what is happening and what to do next: show it when that changes.
   const toTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
   const start = () =>
@@ -75,6 +79,17 @@ export function BatchPage() {
           <option value="api_key">Anthropic API key</option>
         </select>
       </label>
+      {!builder && (
+        <label className="small" title={`The first attempt of the smallest tickets can be built by ${smallModel}, a smaller, faster and cheaper model. A ticket that fails goes back to ${model} for its next attempt, with what went wrong. Each ticket's report says which model built it, so you can compare runs (time, cost, retries).`}>
+          Model{" "}
+          <select value={small} onChange={(e) => setSmall(e.target.value)}>
+            <option value="">{smallNow ? `${smallModel} for ${smallNow} tickets (default)` : `${model} for every ticket (default)`}</option>
+            <option value="none">{model} for every ticket</option>
+            <option value="XS">{smallModel} for XS tickets, {model} for the rest</option>
+            <option value="XS,S">{smallModel} for XS and S tickets, {model} for the rest</option>
+          </select>
+        </label>
+      )}
     </div>
   );
 
@@ -195,17 +210,29 @@ export function BatchPage() {
       {b.runs.length > 0 && (
         <div className="card">
           <h2>Runs of this batch</h2>
+          <p className="card-sub">To compare models, look at the cost, the build time (Claude's work and the checks,
+            not time paused for review) and the retries of each run.</p>
           <table>
+            <thead>
+              <tr><th>Run</th><th>Result</th><th>Builder and model</th><th>Cost</th><th>Build time</th><th>Retries</th><th></th></tr>
+            </thead>
             <tbody>
-              {b.runs.map((r: any) => (
-                <tr key={r.run_id}>
-                  <td className="small">{r.run_id}</td>
-                  <td><RunChip status={r.status} /></td>
-                  <td className="small muted">{r.builder}</td>
-                  <td className="small">{money(r.tickets.reduce((s: number, t: any) => s + (t.cost_usd || 0), 0))}</td>
-                  <td className="small"><ReportLink project={project} run={r} /></td>
-                </tr>
-              ))}
+              {b.runs.map((r: any) => {
+                const built = r.tickets.filter((t: any) => t.attempts);
+                const secs = built.reduce((s: number, t: any) => s + (t.build_seconds || 0), 0);
+                const retries = built.reduce((s: number, t: any) => s + Math.max(0, (t.attempts || 0) - 1), 0);
+                return (
+                  <tr key={r.run_id}>
+                    <td className="small">{r.run_id}</td>
+                    <td><RunChip status={r.status} /></td>
+                    <td className="small muted">{r.builder}</td>
+                    <td className="small">{money(r.tickets.reduce((s: number, t: any) => s + (t.cost_usd || 0), 0))}</td>
+                    <td className="small">{secs ? `${Math.round(secs / 60 * 10) / 10} min` : <span className="muted">-</span>}</td>
+                    <td className="small">{built.length ? `${retries} in ${built.length} tickets` : "-"}</td>
+                    <td className="small"><ReportLink project={project} run={r} /></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -141,6 +141,9 @@ class ClaudeBuilder:
         self.auth = str(options.get("auth", "subscription"))
         self.command = str(c.get("command", "claude"))
         self.model = c.get("model")
+        # A smaller, faster model for the first attempt of the smallest tickets; a retry uses `model`.
+        self.small_model = c.get("small_model") or None
+        self.small_sizes = [str(x).strip() for x in c.get("small_sizes") or [] if str(x).strip()]
         self.max_turns = int(c.get("max_turns", 40))
         self.timeout = int(c.get("timeout_seconds", 1200))
         cap = c.get("max_cost_usd_per_ticket")
@@ -153,7 +156,17 @@ class ClaudeBuilder:
         self._key: str | None = None
 
     def describe(self) -> str:
-        return f"claude ({self.auth}{', model ' + self.model if self.model else ''})"
+        small = (f"; {self.small_model} for {' and '.join(self.small_sizes)} tickets, first attempt"
+                 if self.small_model and self.small_sizes else "")
+        return f"claude ({self.auth}{', model ' + self.model if self.model else ''}{small})"
+
+    def model_for(self, ctx: BuildContext) -> str | None:
+        """The model for this attempt: the smaller model for a small ticket's first attempt, when that is on;
+        otherwise (and for every retry, with the first attempt's feedback) the usual model."""
+        size = str(((ctx.ticket or {}).get("size") or {}).get("estimate") or "")
+        if self.small_model and ctx.attempt == 1 and size in self.small_sizes:
+            return self.small_model
+        return self.model
 
     # ---------------------------------------------------------- auth
 
@@ -289,10 +302,11 @@ class ClaudeBuilder:
         prompt = self.prompt(ctx)
         (ctx.log_dir / "claude-prompt.md").write_text(prompt)
         allowed = self.allowed + [f"Bash({cmd})" for cmd in ctx.commands.values()]
+        model = self.model_for(ctx)
         args = [self.command, "-p", "--output-format", "stream-json", "--verbose",
                 "--permission-mode", "acceptEdits", "--max-turns", str(self.max_turns)]
-        if self.model:
-            args += ["--model", str(self.model)]
+        if model:
+            args += ["--model", str(model)]
         if allowed:
             args += ["--allowedTools", *allowed]
         if self.disallowed:
@@ -322,7 +336,7 @@ class ClaudeBuilder:
 
         details = {
             "auth": self.auth,
-            "model": self.model,
+            "model": model,
             "subtype": result.get("subtype"),
             "turns": result.get("num_turns"),
             "duration_ms": result.get("duration_ms"),
@@ -332,7 +346,7 @@ class ClaudeBuilder:
             "summary": str(result.get("result") or "")[-2000:],
         }
         cost = f", ${details['cost_usd']:.2f}" if isinstance(details["cost_usd"], (int, float)) else ""
-        message = f"claude {details['subtype']}, {details['turns']} turns{cost}"
+        message = f"claude {details['subtype']}, {details['turns']} turns{cost}" + (f", {model}" if model else "")
         # Running out of turns still leaves changes worth verifying; other errors do not.
         if result.get("is_error") and details["subtype"] != "error_max_turns":
             return BuildOutcome(False, f"{message}: {details['summary'][-300:]}", details)

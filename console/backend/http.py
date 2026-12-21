@@ -123,13 +123,20 @@ def _save_ticket(req, q, body, p, u, b, f):
 
 @route("POST", "/api/projects/{p}/units/{u}/batches/{b}/run")
 def _run(req, q, body, p, u, b):
-    return jobs.start_run(p, u, b, body.get("builder") or None, body.get("auth") or None).view()
+    return jobs.start_run(p, u, b, body.get("builder") or None, body.get("auth") or None,
+                          _small(body)).view()
 
 
 @route("POST", "/api/projects/{p}/units/{u}/batches/{b}/resume")
 def _resume(req, q, body, p, u, b):
     return jobs.start_resume(p, u, b, body["run_id"], body.get("approve") or [], body.get("builder") or None,
-                             body.get("auth") or None).view()
+                             body.get("auth") or None, _small(body)).view()
+
+
+def _small(body: dict) -> str | None:
+    """The run's choice for the smallest tickets: none, XS or XS,S (anything else: the config's setting)."""
+    value = str(body.get("small_tickets") or "").strip()
+    return value if value in ("none", "XS", "XS,S") else None
 
 
 @route("GET", "/api/projects/{p}/reports/{f}")
