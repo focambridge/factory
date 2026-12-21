@@ -131,6 +131,12 @@ export function HomePage() {
             )}
           </Link>
           <div className="project-card__actions">
+            {p.merged_count > 0 && (
+              <Link className="btn btn-sm btn-good" to={`/p/${encodeURIComponent(p.name)}/demo`}
+                title={`Demo ${p.name}: what is merged, rebuilt with fresh demo data, full screen in Safari`}>
+                Demo
+              </Link>
+            )}
             <button className="btn btn-sm btn-danger" onClick={() => setDeleting(p.name)}
               title={`Delete ${p.name}: you confirm by typing its name, and it goes to the Trash`}>
               Delete

@@ -154,7 +154,7 @@ def test_build_approve_merge(console):
     assert project["merged_count"] == 3
     step = next_step(base)
     assert step["title"] == "Everything is built and merged"
-    assert [a["label"] for a in step["actions"]] == ["See the outputs", "Add more work"]
+    assert [a["label"] for a in step["actions"]] == ["See the outputs", "Demo it", "Add more work"]
     _, projects = call(base, "GET", "/api/projects")
     assert next(p for p in projects if p["name"] == "demo")["next_step"]["title"] == step["title"]
 

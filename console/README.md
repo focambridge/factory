@@ -76,7 +76,15 @@ questions; when you add a background job, give it `expect`, `then` and `limit`.
   tickets; you review and add them.
 - **Build**: create the project's repository, run a batch (Claude, or the
   fixture / noop builders for testing), follow progress, approve at pauses,
-  see why a ticket failed, merge finished work.
+  see why a ticket failed, merge finished work. Building a batch while other
+  work in the project is built but not merged shows a warning instead of the
+  Build button: merge it first, set its run aside (you will not merge it), or
+  build anyway.
+- **Demo it**: the merged work in a fresh copy (work/demos), rebuilt, on a new
+  web address so it starts from its own demo data, opened full screen in
+  Safari, with the demo steps beside it (`console/backend/demo.py`).
+- **Tidy up**: old working copies, unfinished drafts, demo copies and leftover
+  files to the Trash, each with why it can go (`console/backend/tidying.py`).
 - **Delete**: a project at any stage (Settings tab, or the page of a project
   that no longer loads): stops what is running, removes its records, drafts and
   working copies, and optionally its code repository (only when that is safe),
@@ -112,6 +120,8 @@ console/backend/             Python API (standard library HTTP server)
   jobs.py                    background jobs: runs, resumes, merges, repository set-up; each says how long it takes
   nextstep.py                what to do next on a project or draft (the banner at the top of those pages)
   deleting.py                deleting a project at any stage (to the Trash)
+  tidying.py                 Tidy up: what the factory no longer needs, to the Trash
+  demo.py                    Demo it: a fresh copy of the merged work, full screen in Safari
   previews.py                Run it: starting what a unit built, on this computer, until it is stopped
   drafts.py                  Claude drafting of projects and batches
   planning_guide.md          the rules Claude follows when drafting

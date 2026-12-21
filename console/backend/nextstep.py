@@ -190,8 +190,10 @@ def for_project(name: str) -> dict:
             tickets = [s for s in map(fx._ticket_summary, proj.ticket_files(b))]
             all_ids += [t["id"] for t in tickets if t.get("id")]
             states = [s for s in run_states if Path(s.get("batch", "")).resolve() == b.resolve()]
+            # A run you set aside (you will not merge it) does not count: the batch is as if not built.
+            latest = states[0] if states and not states[0].get("set_aside") else None
             batches.append({"unit": unit.name, "batch": b.name, "dir": b, "tickets": tickets,
-                            "latest": states[0] if states else None, "states": states})
+                            "latest": latest, "states": states})
     merged = fx._merged_ids(project, all_ids)
     for b in batches:
         for t in b["tickets"]:
@@ -292,6 +294,7 @@ def for_project(name: str) -> dict:
                 f"All {_plural(len(all_ids), 'ticket')} are in {project.base_branch}. See the result on the Outputs "
                 "tab. To add more, describe it on the Tickets tab and Claude drafts a new batch.",
                 "good", [link("See the outputs", _page(name, "/outputs")),
+                         link("Demo it", _page(name, "/demo"), primary=False),
                          link("Add more work", _page(name, "/tickets?draft=1"), primary=False)])
 
 

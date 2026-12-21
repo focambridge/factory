@@ -33,6 +33,7 @@ export function Sidebar() {
         <NavLink to="/jobs">
           Activity {running > 0 && <span className="chip tone-info">{running} running</span>}
         </NavLink>
+        <NavLink to="/tidy">Tidy up</NavLink>
 
         <div className="nav-section">Projects</div>
         <button className="btn btn-primary new-btn" onClick={() => navigate("/new")}>

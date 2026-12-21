@@ -48,6 +48,12 @@ See core/modules.py.
 The factory never merges. A ticket counts as done for other batches once you
 merge its commit into the base branch.
 
+A new run does not start while work built earlier in the project is not merged
+(a finished run, one paused for review, or the built part of a failed one): the
+new batch would be built without it, and the two branches clash when the second
+is merged. Merge that work first, set its run aside in the console, or pass
+--build-anyway (the run records what it was built without).
+
 Exit codes: 0 completed, 1 rejected by the gate or a ticket failed,
 2 paused for approval, 3 error.
 """
@@ -76,6 +82,7 @@ if str(FACTORY_ROOT) not in sys.path:
 from core import demo_check  # noqa: E402
 from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
+from core import unmerged  # noqa: E402
 from core.report import report_card  # noqa: E402
 from core.runner import publish as repo_publish  # noqa: E402
 from core.runner.builders import BUILDERS, BuildContext, BuilderError, make_builder  # noqa: E402
@@ -811,6 +818,7 @@ def resume_run(run_id: str, batch_dir: Path, project: proj.Project, unit: proj.U
     if not path.is_file():
         raise RunnerError(f"run record {path} not found")
     state = json.loads(path.read_text())
+    state.pop("set_aside", None)   # continuing a run you had set aside counts it again
     if Path(state["batch"]) != batch_dir:
         raise RunnerError(f"run {run_id} belongs to {state['batch']}, not {batch_dir}")
     if sorted(p.name for p in proj.ticket_files(batch_dir)) != sorted(t["file"] for t in state["tickets"]):
@@ -990,7 +998,8 @@ def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: pro
         state["status"] = "error"
         save_state(project, state)
         raise
-    state.update(status="completed", finished=now(), warnings=unit_warnings(unit, Path(state["worktree"])))
+    state.update(status="completed", finished=now(),
+                 warnings=list(state.get("warnings") or []) + unit_warnings(unit, Path(state["worktree"])))
     save_state(project, state)
     run_demo_check(state, project, unit, settings)
     report(state, project, settings, builder)
@@ -1034,6 +1043,11 @@ def run(args) -> int:
     mods = modules.for_project(project)
     if mods:
         print("Modules: " + ", ".join(f"{m.name} ({m.title})" for m in mods))
+    waiting = [] if args.resume else unmerged.unmerged_work(project, batch_dir)
+    if waiting and not args.build_anyway:
+        print(unmerged.describe(project, waiting))
+        print("\nNot started: nothing was built.")
+        return 1
     options = dict(config.get("builder") or {})
     if args.auth:
         options["auth"] = args.auth
@@ -1055,6 +1069,15 @@ def run(args) -> int:
             state = start_run(batch_dir, project, unit, settings, builder, mods)
             if state is None:
                 return 1
+            if waiting:
+                state["built_without"] = [{k: x[k] for k in ("unit", "batch", "run_id", "branch", "tickets")}
+                                          for x in waiting]
+                for x in waiting:
+                    state["warnings"].append(
+                        f"Built without unmerged work from {x['unit']}/{x['batch']} (run {x['run_id']}: "
+                        f"{', '.join(x['tickets'])}): merging both branches may clash")
+                save_state(project, state)
+                print("\nBuilding anyway, without the unmerged work listed above.")
         return process_batch(state, batch_dir, project, unit, settings, builder, set(args.approve), mods)
     except modules.ModuleError as exc:
         raise RunnerError(str(exc)) from exc
@@ -1072,6 +1095,8 @@ def main(argv: list | None = None) -> int:
     parser.add_argument("--small-tickets", metavar="SIZES",
                         help="claude builder: build the first attempt of tickets of these sizes (XS or XS,S) with "
                              "builder.claude.small_model; none: every ticket with the usual model")
+    parser.add_argument("--build-anyway", action="store_true",
+                        help="start even though work built earlier in the project is not merged yet")
     parser.add_argument("--max-attempts", type=int, help="override runner.max_attempts")
     parser.add_argument("--no-report", action="store_true", help="do not make the PDF report card")
     parser.add_argument("--config", type=Path, help="factory config file (default: config/factory.yaml)")

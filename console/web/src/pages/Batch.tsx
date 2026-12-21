@@ -8,6 +8,7 @@ import { ReportCard, ReportLink } from "../components/ReportCard";
 import { DemoCheck } from "../components/DemoCheck";
 import { RunApp } from "../components/RunApp";
 import { FileViewer } from "../components/FileViewer";
+import { SetAsideNote, UnmergedWarning } from "../components/Unmerged";
 import {
   CommandBox, ProjectCrumbs, ErrorNote, Explain, Loading, money, Note, PathRow, RunChip, StatusChip, VerdictChip,
 } from "../components/ui";
@@ -44,15 +45,21 @@ export function BatchPage() {
   if (error) return <ErrorNote error={error} />;
   if (!b) return <Loading />;
 
-  const run = b.latest_run;
+  const lastRun = b.latest_run;
+  // A run you set aside (you will not merge it) does not count: the batch is as if not built.
+  const setAside = lastRun?.set_aside ? lastRun : null;
+  const run = setAside ? null : lastRun;
+  const waiting: any[] = b.unmerged_work || [];
   const opts = { builder: builder || undefined, auth: auth || undefined, small_tickets: small || undefined };
   const model = config?.builder?.model || "sonnet";
   const smallModel = config?.builder?.small_model || "haiku";
   const smallNow = (config?.builder?.small_sizes || []).join(" and ");
   // The card at the top always says what is happening and what to do next: show it when that changes.
   const toTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
-  const start = () =>
-    api.post(`${path}/run`, opts).then((j) => { setErr(null); setJobId(j.id); toTop(); }).catch((e) => setErr(e.message));
+  const start = (anyway = false) =>
+    api.post(`${path}/run`, { ...opts, build_anyway: anyway || undefined })
+      .then((j) => { setErr(null); setJobId(j.id); toTop(); }).catch((e) => setErr(e.message));
+  const changed = () => { setErr(null); reload(); reloadWs(); };
   const resume = (approve: string[]) =>
     api.post(`${path}/resume`, { run_id: run.run_id, approve, ...opts }).then((j) => { setJobId(j.id); toTop(); }).catch((e) => setErr(e.message));
   const done = (_j: Job) => { reload(); reloadWs(); toTop(); };
@@ -122,7 +129,11 @@ export function BatchPage() {
           <Approval b={b} t={awaiting} run={run} project={project} here={here} onApprove={() => resume([awaiting.id])} options={options} />
         ) : failed ? (
           <Failure b={b} t={failed} project={project} unit={unit} batch={batch} here={here}
-            branchUnmerged={branchUnmerged} run={run} onRetry={start} onMerged={done} options={options} />
+            branchUnmerged={branchUnmerged} run={run} onRetry={() => start()} onMerged={done} options={options}
+            retryBlock={waiting.length > 0 && (
+              <UnmergedWarning project={project} items={waiting} base={base} action="Run again"
+                onAnyway={() => start(true)} onChanged={changed} />
+            )} />
         ) : run?.status === "completed" && branchUnmerged ? (
           <MergeCard project={project} branch={run.branch} onDone={done} base={base} unit={b.unit} run={run.run_id} />
         ) : b.gate.verdict !== "READY" ? (
@@ -156,8 +167,14 @@ export function BatchPage() {
               <b>Then:</b> when it stops, this card says what to do next: review a ticket, fix one that failed, or look
               at the work and merge it.
             </p>
+            {setAside && <SetAsideNote project={project} run={setAside} onChanged={changed} />}
             {options}
-            <button className="btn btn-primary" onClick={start}>Build this batch</button>
+            {waiting.length > 0 ? (
+              <UnmergedWarning project={project} items={waiting} base={base} action="Build this batch"
+                onAnyway={() => start(true)} onChanged={changed} />
+            ) : (
+              <button className="btn btn-primary" onClick={() => start()}>Build this batch</button>
+            )}
             <Explain title="Prefer the terminal?">
               <CommandBox command={b.command} label="From the factory folder:" />
             </Explain>
@@ -199,8 +216,8 @@ export function BatchPage() {
         </table>
       </div>
 
-      {run && !running && <DemoCheck project={project} run={run} demoReady={b.demo_ready !== false} onDone={reload} />}
-      {run && !running && <ReportCard project={project} run={run} onMade={reload} />}
+      {lastRun && !running && <DemoCheck project={project} run={lastRun} demoReady={b.demo_ready !== false} onDone={reload} />}
+      {lastRun && !running && <ReportCard project={project} run={lastRun} onMade={reload} />}
 
       <div className="card">
         <h2>Gate check</h2>
@@ -289,7 +306,7 @@ function Approval({ b, t, run, project, here, onApprove, options }: any) {
   );
 }
 
-function Failure({ b, t, project, unit, batch, here, branchUnmerged, run, onRetry, onMerged, options }: any) {
+function Failure({ b, t, project, unit, batch, here, branchUnmerged, run, onRetry, onMerged, options, retryBlock }: any) {
   const { data: detail } = useApi<any>(`${batchPath(project, unit, batch)}/tickets/${encodeURIComponent(t.file)}`);
   const attempts = detail?.artifact?.attempts || [];
   const last = attempts[attempts.length - 1];
@@ -340,10 +357,12 @@ function Failure({ b, t, project, unit, batch, here, branchUnmerged, run, onRetr
         <li>Run the batch again.</li>
       </ol>
       {options}
-      <div className="row">
-        <button className="btn btn-primary" onClick={onRetry}>Run again</button>
-        {b.estimate && <span className="small muted">How long: {b.estimate.text}.</span>}
-      </div>
+      {retryBlock || (
+        <div className="row">
+          <button className="btn btn-primary" onClick={onRetry}>Run again</button>
+          {b.estimate && <span className="small muted">How long: {b.estimate.text}.</span>}
+        </div>
+      )}
     </div>
   );
 }

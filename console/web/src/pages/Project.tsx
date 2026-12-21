@@ -61,6 +61,10 @@ export function ProjectPage() {
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
           <ProjectDemoReady project={p.name} on={p.demo_ready !== false} onChanged={refresh} />
           <div className="row">
+            <Link className="btn btn-good btn-sm" to={`${base}/demo`}
+              title="Rebuild what is merged, with fresh demo data, and open it full screen in Safari, with the demo steps beside it">
+              Demo it
+            </Link>
             <Chip tone="muted">{p.merged_count} of {p.ticket_count} tickets merged</Chip>
             {p.last_run && <RunChip status={p.last_run.status} />}
           </div>

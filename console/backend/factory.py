@@ -28,6 +28,7 @@ if str(FACTORY_ROOT) not in sys.path:
 
 from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
+from core import unmerged  # noqa: E402
 from core.ticket_check import dor_check  # noqa: E402
 
 PROJECT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
@@ -234,6 +235,9 @@ def ticket_status(tid: str, merged: set, run_states: list) -> dict:
         for t in state.get("tickets", []):
             if t.get("id") != tid:
                 continue
+            if state.get("set_aside"):   # you will not merge that run: its work does not count
+                return {"status": "not_built", "label": "Not built (its last run was set aside)",
+                        "run_id": state.get("run_id"), "set_aside": True}
             s = t.get("status")
             if s == "done":
                 return {"status": "built", "label": "Built, not merged yet", "run_id": state.get("run_id")}
@@ -500,9 +504,31 @@ def batch_detail(name: str, unit_name: str, batch: str) -> dict:
         "runs": [_run_summary(s) for s in run_states],
         "latest_run": run_states[0] if run_states else None,
         "workspace_ready": proj.is_git_repo(project.workspace),
+        "unmerged_work": unmerged_work(project, d),
         "estimate": build_estimate(project, sum(1 for t in tickets if t.get("status") != "merged")),
         "command": f".venv/bin/python core/runner/run_batch.py {d.relative_to(FACTORY_ROOT)}",
     }
+
+
+def unmerged_work(project: proj.Project, d: Path) -> list:
+    """Work built earlier in the project, not merged: what a new run of batch d would be built without."""
+    items = unmerged.unmerged_work(project, d)
+    for x in items:
+        unit_name = next((u.name for u in project.units.values() if u.label == x["unit"]), x["unit"])
+        x["unit_name"] = unit_name
+    return items
+
+
+def set_aside(name: str, run_id: str, on: bool) -> dict:
+    """Mark a run as one you will not merge, so it stops counting as unmerged work (or count it again)."""
+    project = load(name)
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or "") or not (project.runs / f"{run_id}.json").is_file():
+        raise NotFound(f"no run {run_id!r} in {name}")
+    try:
+        state = unmerged.set_aside(project, run_id, on, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"))
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from exc
+    return {"run_id": run_id, "set_aside": bool(state.get("set_aside"))}
 
 
 def ticket_detail(name: str, unit_name: str, batch: str, file: str) -> dict:

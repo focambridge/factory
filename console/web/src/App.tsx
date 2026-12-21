@@ -6,6 +6,8 @@ import { ToastProvider } from "./components/ui";
 import { HomePage } from "./pages/Home";
 import { GuidePage } from "./pages/Guide";
 import { JobsPage } from "./pages/Jobs";
+import { TidyPage } from "./pages/Tidy";
+import { DemoPage } from "./pages/Demo";
 import { NewProjectPage } from "./pages/NewProject";
 import { DraftPage } from "./pages/Draft";
 import { ProjectPage } from "./pages/Project";
@@ -30,9 +32,11 @@ export default function App() {
             <Route path="/" element={<HomePage />} />
             <Route path="/guide" element={<GuidePage />} />
             <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/tidy" element={<TidyPage />} />
             <Route path="/new" element={<NewProjectPage />} />
             <Route path="/drafts/:draftId" element={<Fresh page={DraftPage} />} />
             <Route path="/p/:project" element={<Fresh page={ProjectPage} />} />
+            <Route path="/p/:project/demo" element={<Fresh page={DemoPage} />} />
             <Route path="/p/:project/:tab" element={<Fresh page={ProjectPage} />} />
             <Route path="/p/:project/u/:unit/b/:batch" element={<Fresh page={BatchPage} />} />
             <Route path="/p/:project/u/:unit/b/:batch/t/:file" element={<Fresh page={TicketPage} />} />

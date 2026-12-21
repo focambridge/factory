@@ -16,7 +16,7 @@ export type Preview = {
   id: string; unit: string; unit_label: string; source: string; source_label: string; status: string;
   phase: string; url: string; port: number; started: number; ready: number | null; finished: number | null;
   problem: string; advice: string; stop_reason: string; expect: string; expect_max: number; wait_seconds: number; then: string;
-  lines: string[]; auto: boolean; command: string; steps: Step[];
+  lines: string[]; auto: boolean; command: string; steps: Step[]; full_screen?: boolean; note?: string;
 };
 type UnitView = { unit: string; label: string; has_serve: boolean; sources: Source[]; preview: Preview | null };
 
@@ -157,8 +157,9 @@ function UnitBlock({ u, many, run, busy, example, onStart, onStop, onRestart }: 
   );
 }
 
-function PreviewStatus({ p, busy, onStop, onRestart }: {
+export function PreviewStatus({ p, busy, onStop, onRestart, restartLabel }: {
   p: Preview; busy: string | null; onStop: (id: string) => void; onRestart: (id: string) => void;
+  restartLabel?: string;
 }) {
   const elapsed = useElapsed(p.started, p.ready || p.finished);
   const getting = p.status === "preparing" || p.status === "starting";
@@ -211,7 +212,7 @@ function PreviewStatus({ p, busy, onStop, onRestart }: {
         )}
         {(p.status === "running" || p.status === "failed") && (
           <button className="btn" disabled={!!busy} onClick={() => onRestart(p.id)}>
-            {busy === `restart-${p.id}` ? "Starting..." : p.status === "failed" ? "Try again" : "Restart"}
+            {busy === `restart-${p.id}` ? "Starting..." : p.status === "failed" ? "Try again" : restartLabel || "Restart"}
           </button>
         )}
         {LIVE.includes(p.status) && (

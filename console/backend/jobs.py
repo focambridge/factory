@@ -192,12 +192,20 @@ def stop_and_wait(running_jobs: list, reason: str, timeout: float = 15) -> list:
 # ------------------------------------------------------------------- runs
 
 def start_run(name: str, unit: str, batch: str, builder: str | None, auth: str | None,
-              small: str | None = None) -> Job:
+              small: str | None = None, anyway: bool = False) -> Job:
     project = fx.load(name)
     d = fx.batch_dir(project, unit, batch)
     if not proj.is_git_repo(project.workspace):
         raise BadRequest("the project's repository does not exist yet: create it first")
+    waiting = fx.unmerged_work(project, d)
+    if waiting and not anyway:
+        first = waiting[0]
+        raise BadRequest(f"Not started: {first['unit_name']}/{first['batch']} is built but not merged into "
+                         f"{project.base_branch} ({first['what']}), so this batch would be built without it. "
+                         "Reload the page: it shows what to do (merge it first, set it aside, or build anyway).")
     cmd = [sys.executable, FACTORY_ROOT / "core" / "runner" / "run_batch.py", d]
+    if waiting:
+        cmd += ["--build-anyway"]
     if builder:
         cmd += ["--builder", builder]
     if auth:

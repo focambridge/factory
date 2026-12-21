@@ -336,6 +336,36 @@ other batches once its commit (trailer `Factory-Ticket: <id>`) is in the base
 branch, whether by merge, fast-forward, rebase or squash. A ticket blocked by
 one outside its batch is refused until that one is merged.
 
+**Merge before the next batch.** A new run starts from the base branch, so
+work an earlier run built but nobody merged (a finished run, one paused for
+review, or the built part of a failed one) is not in it: the new batch would be
+built without it, and the two branches clash when the second is merged. So a
+new run does not start while such work exists (`core/unmerged.py`). The
+console's Build button turns into a warning naming that work, with *Merge it
+now*, *Won't merge it* (sets the run aside: it stops counting, its branch
+stays, undo on its batch page) and *Build anyway, without it*. In the
+terminal, `run_batch.py` prints the same and stops; `--build-anyway` builds
+regardless, and the run's report card says what it was built without.
+
+**Demo it.** The **Demo it** button (on the project page and its home card) shows
+what is merged, as fresh as the first time: it makes a fresh copy of the base
+branch in `work/demos/<project>` (files the app saved are removed; installed
+packages are kept, so the second demo is quick), builds it, starts it on a web
+address no app has used before (so the browser holds no saved data, offline
+cache or service worker for it), and opens it in a new Safari window, full
+screen. The demo steps from the unit's `demo-steps.yaml` (or the README's "Demo
+in 2 minutes" section) are on the demo page, to tick as you present. Full
+screen needs Terminal to be allowed under System Settings > Privacy & Security >
+Accessibility (Safari asks once whether Terminal may control it); without
+that, the page tells you to press Control-Command-F.
+
+**Tidy up.** The **Tidy up** page (in the menu) moves what the factory no
+longer needs to the Trash: working copies of runs that are merged, set aside or
+replaced, drafts Claude did not finish or for projects that no longer exist,
+old builds of the console's page and files left from copying. Each item says
+why it can go, and anything holding unmerged or unsaved work, or in use, is
+kept. Saved drafts and demo copies are offered unticked.
+
 **Stages** (optional) give a build order, e.g. services first, then
 integrations. The gate warns when an earlier stage has unmerged tickets.
 

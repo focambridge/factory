@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import deleting, drafts, factory as fx, jobs, nextstep, previews
+from . import deleting, demo, drafts, factory as fx, jobs, nextstep, previews, tidying
 from .factory import BadRequest, NotFound, modules
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -124,7 +124,12 @@ def _save_ticket(req, q, body, p, u, b, f):
 @route("POST", "/api/projects/{p}/units/{u}/batches/{b}/run")
 def _run(req, q, body, p, u, b):
     return jobs.start_run(p, u, b, body.get("builder") or None, body.get("auth") or None,
-                          _small(body)).view()
+                          _small(body), body.get("build_anyway") is True).view()
+
+
+@route("POST", "/api/projects/{p}/runs/{r}/set-aside")
+def _set_aside(req, q, body, p, r):
+    return fx.set_aside(p, r, body.get("on") is not False)
 
 
 @route("POST", "/api/projects/{p}/units/{u}/batches/{b}/resume")
@@ -187,6 +192,21 @@ def _project_file(req, q, body, p):
 @route("POST", "/api/projects/{p}/draft-batch")
 def _draft_batch(req, q, body, p):
     return drafts.start_batch_draft(p, body.get("description", ""), body.get("project")).view()
+
+
+@route("GET", "/api/tidy")
+def _tidy_plan(req, q, body):
+    return tidying.plan()
+
+
+@route("POST", "/api/tidy")
+def _tidy(req, q, body):
+    ids = [str(i) for i in body.get("ids") or []]
+    if not ids:
+        raise fx.BadRequest("Nothing was ticked, so nothing was moved.")
+    return jobs.start_callable(
+        "tidy", "Tidy up", None, lambda job: tidying.run(ids, job), {"ids": ids}, expect="a few seconds",
+        expect_max=60, then="When it finishes, this page lists what went to the Trash.").view()
 
 
 @route("GET", "/api/jobs")
@@ -254,6 +274,21 @@ def _project_previews(req, q, body, p):
 @route("POST", "/api/projects/{p}/previews")
 def _start_preview(req, q, body, p):
     return previews.start(p, str(body.get("unit", "")), str(body.get("source", ""))).view()
+
+
+@route("GET", "/api/projects/{p}/demo")
+def _demo_info(req, q, body, p):
+    return demo.info(p, q.get("unit") or None)
+
+
+@route("POST", "/api/projects/{p}/demo")
+def _demo_start(req, q, body, p):
+    return demo.start(p, str(body.get("unit") or "") or None).view()
+
+
+@route("POST", "/api/projects/{p}/demo/open")
+def _demo_open(req, q, body, p):
+    return demo.open_again(p)
 
 
 @route("GET", "/api/previews")

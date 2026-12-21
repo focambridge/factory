@@ -56,6 +56,7 @@ PORT_TRIES = 40
 # even after it is deleted. A browser keeps service workers, saved data and caches per address, so apps that
 # shared one port leaked into each other (a deleted app's offline cache answering for a new project).
 HOME_PORT_BASE = 4300
+DEMO_PORT_BASE = 5400     # each demo gets a web address of its own from here up (see fresh_port)
 KEEP = 30                 # finished apps remembered (so a failure stays visible)
 VITE = {
     "preview": ("npm run preview -- --port {port} --strictPort --host 127.0.0.1", 4173, True,
@@ -110,6 +111,8 @@ class Preview:
     expect_max: int = 0
     proc: subprocess.Popen | None = None
     proc_started: str = ""     # the process's start time (ps lstart), to recognise it later
+    full_screen: bool = False  # a demo: open it in a new Safari window, full screen
+    note: str = ""             # something to tell the person, e.g. how to go full screen by hand
 
     @property
     def live(self) -> bool:
@@ -120,6 +123,9 @@ class Preview:
             opens = " and it opens in your browser" if self.open_browser else ""
             return (f"When it answers, its address appears here{opens}. It keeps running until you press Stop or "
                     "the console stops.")
+        if self.status == "running" and self.full_screen:
+            return ("It keeps running until you press Stop or the console stops. Start again makes a fresh copy of "
+                    "the merged work, with fresh demo data, on a new address.")
         if self.status == "running":
             return ("It keeps running until you press Stop, start another copy of this unit, or stop the console. "
                     "To see later changes to the code, press Restart: it builds again.")
@@ -136,7 +142,43 @@ class Preview:
             "finished": self.finished, "problem": self.problem, "advice": self.advice,
             "stop_reason": self.stop_reason, "expect": self.expect, "expect_max": self.expect_max,
             "wait_seconds": self.wait_seconds, "then": self.then(), "lines": list(self.lines)[-lines:] if lines else [],
+            "full_screen": self.full_screen, "note": self.note,
         }
+
+
+def _osascript(*lines: str) -> bool:
+    try:
+        args = ["osascript"]
+        for line in lines:
+            args += ["-e", line]
+        return subprocess.run(args, capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+FULL_SCREEN_BY_HAND = ("Safari is open on the demo. To make it full screen, press Control-Command-F in Safari. "
+                       "(For the console to do it for you, allow Terminal under System Settings > Privacy & "
+                       "Security > Accessibility, then press Open in Safari again.)")
+
+
+def open_full_screen(url: str) -> str:
+    """Open url in a new Safari window and make that window full screen (for demos). Returns what the
+    person needs to do by hand when that is not possible, or "" when it worked."""
+    name = settings()["browser"]
+    if sys.platform != "darwin" or (name or "").lower() != "safari":
+        open_in_browser(url)
+        return "" if sys.platform != "darwin" else f"The demo opened in {name or 'your browser'}. Full screen is " \
+            "done for you in Safari only (previews.browser in config/factory.yaml)."
+    # A new window, so the demo does not share one with other tabs (Safari asks once whether Terminal may
+    # control it). Then full screen, through System Events (needs Accessibility for Terminal).
+    if not _osascript('tell application "Safari"', "activate", f'make new document with properties {{URL:"{url}"}}',
+                      "end tell"):
+        open_in_browser(url)
+    time.sleep(1.5)
+    if _osascript('tell application "System Events" to tell process "Safari"',
+                  'set value of attribute "AXFullScreen" of front window to true', "end tell"):
+        return ""
+    return FULL_SCREEN_BY_HAND
 
 
 def open_in_browser(url: str) -> None:
@@ -191,12 +233,15 @@ def _package(code_dir: Path) -> dict:
 
 def _installed(code_dir: Path) -> bool:
     """Its packages are installed: node_modules is there and, for npm, its install finished (npm writes
-    node_modules/.package-lock.json last, so an install that was stopped half way is done again)."""
+    node_modules/.package-lock.json last, so an install that was stopped half way is done again) after the
+    last change to package-lock.json (so packages added since are installed)."""
     modules = code_dir / "node_modules"
     if not modules.is_dir():
         return False
-    if (code_dir / "package-lock.json").is_file():
-        return (modules / ".package-lock.json").is_file()
+    lock = code_dir / "package-lock.json"
+    if lock.is_file():
+        done = modules / ".package-lock.json"
+        return done.is_file() and done.stat().st_mtime >= lock.stat().st_mtime
     return True
 
 
@@ -255,9 +300,14 @@ def _git(repo: Path, *args: str) -> str:
 RUN_WORDS = {"paused": "paused for your review", "completed": "finished", "failed": "stopped at a failed ticket"}
 
 
-def sources(project: proj.Project, unit: proj.Unit) -> list:
+def demo_copy(name: str) -> Path:
+    """The fresh copy of the merged work that demos run from (console/backend/demo.py makes it)."""
+    return FACTORY_ROOT / "work" / "demos" / name
+
+
+def sources(project: proj.Project, unit: proj.Unit, include_demo: bool = False) -> list:
     """Copies of the unit's code that can be run: each unmerged run whose worktree is still there (newest
-    first), then the project's repository."""
+    first), then the project's repository (and, for a demo, the demo copy)."""
     out = []
     ws = project.workspace
     ready = proj.is_git_repo(ws)
@@ -278,6 +328,10 @@ def sources(project: proj.Project, unit: proj.Unit) -> list:
         label = (f"the merged work ({branch})" if branch == project.base_branch
                  else f"your repository (on branch {branch})")
         out.append({"source": "main", "run": None, "status": None, "label": label, "dir": unit.repo_dir(ws)})
+    if include_demo and demo_copy(project.name).is_dir():
+        out.append({"source": "demo", "run": None, "status": None,
+                    "label": f"a fresh copy of the merged work ({project.base_branch}), made for this demo",
+                    "dir": unit.repo_dir(demo_copy(project.name))})
     return out
 
 
@@ -313,6 +367,25 @@ def home_port(project: str, unit: str) -> int:
         except OSError:
             pass
         return port
+
+
+def fresh_port(project: str, unit: str) -> int:
+    """A web address no app has used before, for one demo: the browser has no saved data, offline cache
+    or service worker there, so the demo starts from the app's own demo data. Booked for good."""
+    with _lock:
+        book = _port_book()
+        used = {v for v in book.values() if isinstance(v, int)}
+        port = max([DEMO_PORT_BASE - 1] + [v for v in used if v >= DEMO_PORT_BASE]) + 1
+    port = pick_port(port, used)
+    with _lock:
+        book = _port_book()
+        book[f"{project}/{unit} demo {time.strftime('%Y%m%d-%H%M%S')}-{port}"] = port
+        try:
+            _ports_file().parent.mkdir(parents=True, exist_ok=True)
+            _ports_file().write_text(json.dumps(book, indent=1, sort_keys=True) + "\n")
+        except OSError:
+            pass
+    return port
 
 
 def retire_ports(project: str) -> None:
@@ -530,7 +603,12 @@ def _work(p: Preview, env: dict) -> None:
             return
         p.lines.append(f"Running at {p.url}")
         if p.open_browser and OPEN_BROWSER:
-            open_in_browser(p.url)
+            if p.full_screen:
+                told = open_full_screen(p.url)
+                if told:
+                    p.note = (p.note + " " + told).strip()
+            else:
+                open_in_browser(p.url)
         code = proc.wait()
         if not p.stop_reason:
             _fail(p, f"The app stopped by itself (exit code {code}).",
@@ -561,12 +639,13 @@ def current(name: str, unit_name: str) -> Preview | None:
 
 
 def start(name: str, unit_name: str, source: str, auto: bool = False) -> Preview:
-    """Start the unit's app from this copy of its code. Another copy of the same unit is stopped first."""
+    """Start the unit's app from this copy of its code. Another copy of the same unit is stopped first.
+    source "demo" runs the demo copy on a fresh web address and opens it full screen (see demo.py)."""
     project = fx.load(name)
     unit = project.units.get(unit_name)
     if unit is None:
         raise NotFound(f"no unit {unit_name!r} in {name}")
-    src = next((s for s in sources(project, unit) if s["source"] == source), None)
+    src = next((s for s in sources(project, unit, include_demo=source == "demo") if s["source"] == source), None)
     if src is None:
         raise NotFound(f"There is no copy of {unit.label} to run from {source}: it may have been merged, or its "
                        "working copy removed. Reload the page to see what can run.")
@@ -583,6 +662,8 @@ def start(name: str, unit_name: str, source: str, auto: bool = False) -> Preview
         stop(old, "another copy of this unit was started")
     if pl.get("port_fixed"):
         port = pick_port(pl["port"])
+    elif source == "demo":
+        port = fresh_port(name, unit.name)
     else:
         port = pick_port(home_port(name, unit.name), _others_ports(name, unit.name))
     cfg = settings()
@@ -593,7 +674,11 @@ def start(name: str, unit_name: str, source: str, auto: bool = False) -> Preview
                 command=pl["command"].replace("{port}", str(port)), port=port,
                 url=f"http://localhost:{port}{pl['path']}", auto=auto, open_browser=cfg["open_browser"] and not auto,
                 wait_seconds=wait, step_timeout=rs.command_timeout, expect=pl["expect"],
-                expect_max=(240 if "install" in names else 90 if "build" in names else 30) + wait)
+                expect_max=(240 if "install" in names else 90 if "build" in names else 30) + wait,
+                full_screen=source == "demo")
+    if source == "demo" and pl.get("port_fixed"):
+        p.note = (f"This app always runs on port {port} (serve.port in its unit.yaml), so anything the browser saved "
+                  "in an earlier demo is still there: use the app's own Reset demo before you start.")
     with _lock:
         _previews[p.id] = p
         done = sorted((x for x in _previews.values() if not x.live), key=lambda x: x.started)
@@ -606,6 +691,9 @@ def start(name: str, unit_name: str, source: str, auto: bool = False) -> Preview
 
 def restart(preview_id: str) -> Preview:
     p = get(preview_id)
+    if p.source == "demo":   # a demo starts again from a fresh copy, on a fresh address
+        from . import demo
+        return demo.start(p.project, p.unit)
     return start(p.project, p.unit, p.source, auto=False)
 
 
