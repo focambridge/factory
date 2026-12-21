@@ -19,8 +19,8 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas as rl_canvas
-from reportlab.platypus import (CondPageBreak, Flowable, KeepTogether, ListFlowable, ListItem, PageBreak, Paragraph,
-                                SimpleDocTemplate, Spacer, Table, TableStyle)
+from reportlab.platypus import (CondPageBreak, Flowable, Image, KeepTogether, ListFlowable, ListItem, PageBreak,
+                                Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
 
 from . import content as ct
 from . import diagram as dg
@@ -326,6 +326,69 @@ def how_to_use(d: ct.ReportData, nar: dict, num: int) -> list:
     return section(num, "How to use it") + [panel(rows, USE_PANEL, ACCENT)]
 
 
+DEMO_STATUS = {"pass": ("Passed", "good"), "problem": ("Problem", "warn"), "fail": ("Failed", "bad"),
+               "not reached": ("Not reached", "muted")}
+DEMO_SHOTS = 12
+
+
+def demo_check(d: ct.ReportData, num: int) -> list:
+    """The demo check: the app opened in Safari's engine and taken through its demo steps."""
+    r = d.demo_check or {}
+    browser = r.get("browser") or "WebKit (Safari's engine)"
+    out = section(num, "Demo check in " + browser.split(" (")[0] + (" (Safari's engine)" if "Safari" in browser else ""))
+    status = r.get("status")
+    if status in ("skipped", None) or status == "error":
+        out.append(panel([P(f"<b>Not checked.</b> {rich(r.get('reason') or 'The check did not run.')}", "small")],
+                         colors.HexColor(TONES["muted"][0])))
+        return out
+    steps = r.get("steps") or []
+    passed = sum(1 for x in steps if x.get("status") == "pass")
+    if status == "pass":
+        verdict = (f"<b>Passed.</b> The app opened in {escape(browser)} and went through all {len(steps)} demo "
+                   f"step{'s' if len(steps) != 1 else ''} with no errors.")
+        tone = "good"
+    else:
+        verdict = (f"<b>Found problems.</b> {passed} of {len(steps)} demo steps went through cleanly. Look at "
+                   "these before you show the app.")
+        tone = "bad"
+    lines = [P(verdict, "small")]
+    if not r.get("steps_file"):
+        lines.append(P("The unit has no demo-steps.yaml yet, so only the first screen was checked.", "small"))
+    for prob in (r.get("problems") or [])[:8]:
+        lines.append(P(f"- {rich(prob)}", "small"))
+    out.append(panel(lines, colors.HexColor(TONES[tone][0]), colors.HexColor(TONES[tone][1])))
+    out.append(Spacer(1, 6))
+    rows = [head("#", "Step", "Result", "Note")]
+    for x in steps:
+        label, chip_tone = DEMO_STATUS.get(x.get("status"), (x.get("status"), "muted"))
+        rows.append([P(str(x.get("n", "")), "cell"), P(rich(x.get("say")), "cell"), Chip(label, chip_tone, 7),
+                     P(rich(x.get("error") or ""), "cell")])
+    if len(rows) > 1:
+        out.append(grid(rows, [8 * mm, 62 * mm, 26 * mm, WIDTH - 96 * mm]))
+    shots = [(x, Path(d.demo_dir) / x["screenshot"]) for x in steps if x.get("screenshot")]
+    shots = [(x, f) for x, f in shots if f.is_file()][:DEMO_SHOTS]
+    if shots:
+        out.append(Spacer(1, 8))
+        out.append(P("What the screen showed after each step:", "muted"))
+        out.append(Spacer(1, 4))
+        cell_w = (WIDTH - 8) / 2
+        cells = []
+        for x, f in shots:
+            try:
+                img = Image(str(f))
+                img.drawWidth, img.drawHeight = cell_w, cell_w * img.imageHeight / max(1, img.imageWidth)
+            except Exception:  # noqa: BLE001 - a broken picture is left out
+                continue
+            cells.append([img, P(f"<b>{x.get('n')}.</b> {rich(x.get('say'))}", "cell")])
+        rows = [[cells[i], cells[i + 1] if i + 1 < len(cells) else ""] for i in range(0, len(cells), 2)]
+        if rows:
+            t = Table(rows, colWidths=[cell_w + 4, cell_w + 4], hAlign="LEFT")
+            t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                   ("RIGHTPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+            out.append(t)
+    return out
+
+
 def run_table(d: ct.ReportData, num: int) -> list:
     out = section(num, "The tickets in this run")
     out.append(P("Each ticket is one small, testable piece of work. They were built in this order; each builds on "
@@ -626,6 +689,9 @@ def build(d: ct.ReportData, out: Path, compress: bool = True) -> Path:
     story += what_is_built(d, nar, n)
     n += 1
     story += how_to_use(d, nar, n)
+    if d.demo_check and d.demo_check.get("status") != "not_an_app":
+        n += 1
+        story += demo_check(d, n)
     n += 1
     story += run_table(d, n)
     n += 1

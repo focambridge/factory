@@ -57,6 +57,7 @@ git clone https://github.com/focambridge/factory.git
 cd factory
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m playwright install webkit
 .venv/bin/python console/server.py
 ```
 
@@ -64,8 +65,11 @@ The console opens at http://localhost:8765. Leave that Terminal window open
 while you use it. **Ctrl+C** stops it (Ctrl+Z only pauses it, and a paused
 console keeps the port busy).
 
-The `python3 -m venv` and `pip install` lines are a one-time setup (run `pip
-install` again only if `requirements.txt` changes). After that, start the
+The `python3 -m venv`, `pip install` and `playwright install` lines are a
+one-time setup (run `pip install` again only if `requirements.txt` changes).
+`playwright install webkit` downloads Safari's engine (about 100 MB) for the
+demo check, which opens every DEMO READY app in it after a run; without it the
+factory works the same and the check says it was skipped. After that, start the
 console from the factory folder with just:
 
 ```

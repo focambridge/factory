@@ -52,6 +52,17 @@ runner:
     AWS_CONFIG_FILE: /dev/null
     AWS_EC2_METADATA_DISABLED: "true"
 
+# The demo check (DEMO READY projects): when a run completes, the factory starts the app it built, opens it in
+# Safari's engine (WebKit, through Playwright) and goes through the unit's demo-steps.yaml (the README's "Demo in
+# 2 minutes", step by step), with a screenshot of each step. Errors, files missing from the build and blank
+# screens are reported in the report card and on the batch page; they never fail the run.
+# Needs, once: .venv/bin/pip install playwright && .venv/bin/python -m playwright install webkit
+demo_check:
+  enabled: true
+  browser: webkit              # webkit (Safari's engine) | chromium | firefox
+  wait_seconds: 90             # how long the app may take to answer once started
+  step_timeout_seconds: 10     # how long a step may wait for what it needs
+
 # Report cards: a PDF for every run, projects/<project>/reports/<run-id>.pdf.
 reports:
   auto: true                   # make one whenever a run stops (completed, paused, failed); run_batch --no-report skips it

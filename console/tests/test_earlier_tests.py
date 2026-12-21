@@ -56,6 +56,9 @@ def test_a_ticket_may_update_an_earlier_tickets_tests_when_they_still_pass(tmp_p
     assert report["status"] == "done"
     assert report["earlier_tests_updated"] == ["services/calc/tests/test_stats.py"] or \
         report["earlier_tests_updated"][0].endswith("tests/test_stats.py")
+    # The project has no app to open (a Python library), so the demo check records that and stays out of the way.
+    state = json.loads(sorted((project / "runs").glob("*.json"))[-1].read_text())
+    assert state["status"] == "completed" and state["demo_check"]["status"] == "not_an_app"
     rechecked = [c for c in report["attempts"][-1]["criteria"] if c["id"].startswith("DEMO-2 ")]
     assert {c["id"] for c in rechecked} == {"DEMO-2 AC-1", "DEMO-2 AC-2"} and all(c["status"] == "pass" for c in rechecked)
     prompt = (project / "artifacts" / "DEMO-3" / "logs" / "attempt-1" / "claude-prompt.md")

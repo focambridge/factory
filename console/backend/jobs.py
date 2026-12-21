@@ -289,6 +289,25 @@ def start_report(name: str, run_id: str, claude: bool = True) -> Job:
                   then="When it finishes, the button to open the report card (PDF) appears here.")
 
 
+def start_demo_check(name: str, run_id: str) -> Job:
+    """Check a finished run's app again in Safari's engine (core/demo_check.py), then remake its report card."""
+    project = fx.load(name)
+    state = next((r for r in fx.runs(project) if r.get("run_id") == run_id), None)
+    if state is None:
+        raise fx.NotFound(f"no run {run_id} in {name}")
+    if not Path(state.get("worktree") or "").is_dir():
+        raise BadRequest("This run's copy of the code is not there any more, so its app cannot be started.")
+    cmd = [sys.executable, FACTORY_ROOT / "core" / "demo_check.py", project.dir, "--run", run_id]
+
+    def work(job: Job):
+        job.exit_code = _stream(job, cmd, FACTORY_ROOT)
+
+    return _start("demo-check", f"Demo check for {run_id}", name, work, {"run_id": run_id},
+                  expect="usually under a minute: it builds the app, starts it and goes through the demo steps",
+                  expect_max=240, then="When it finishes, the result and the screenshots appear here, and the "
+                  "report card is made again with them.")
+
+
 # --------------------------------------------------------------- git work
 
 def start_merge(name: str, branch: str) -> Job:

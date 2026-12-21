@@ -185,6 +185,7 @@ def _run_summary(state: dict) -> dict:
                     for t in state.get("tickets", [])],
         "warnings": state.get("warnings") or [],
         "report": state.get("report"),
+        "demo_check": state.get("demo_check"),
     }
 
 
@@ -468,7 +469,7 @@ def batch_detail(name: str, unit_name: str, batch: str) -> dict:
         tickets.append(summary)
     return {
         "project": project.name, "unit": unit.name, "unit_label": unit.label, "batch": d.name,
-        "unit_repo_path": unit.path, "path": str(d), "gate": {k: gate[k] for k in ("verdict", "ticket_count", "verdict_counts",
+        "demo_ready": project.demo_ready, "unit_repo_path": unit.path, "path": str(d), "gate": {k: gate[k] for k in ("verdict", "ticket_count", "verdict_counts",
                                                        "errors", "warnings", "skipped")},
         "tickets": tickets,
         "runs": [_run_summary(s) for s in run_states],

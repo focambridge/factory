@@ -5,6 +5,7 @@ import { Job, useApi } from "../hooks";
 import { GateReport, TicketFindings } from "../components/GateReport";
 import { JobPanel } from "../components/JobPanel";
 import { ReportCard, ReportLink } from "../components/ReportCard";
+import { DemoCheck } from "../components/DemoCheck";
 import { RunApp } from "../components/RunApp";
 import { FileViewer } from "../components/FileViewer";
 import {
@@ -183,6 +184,7 @@ export function BatchPage() {
         </table>
       </div>
 
+      {run && !running && <DemoCheck project={project} run={run} demoReady={b.demo_ready !== false} onDone={reload} />}
       {run && !running && <ReportCard project={project} run={run} onMade={reload} />}
 
       <div className="card">

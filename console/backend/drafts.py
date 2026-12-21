@@ -455,7 +455,8 @@ def check_draft(d: Path) -> dict:
             result["modules"][m.name] = {"ready": False, "errors": [f"{type(exc).__name__}: {exc}"], "warnings": []}
     modules_ok = all(r.get("ready") for r in result["modules"].values())
     if meta.get("mode") in ("project", "batch") and meta.get("demo_ready", True) is not False:
-        result["demo_ready"] = {"errors": demo_ready.check_tickets(d, meta.get("files") or [])}
+        result["demo_ready"] = {"errors": demo_ready.check_tickets(d, meta.get("files") or [])
+                                + demo_ready.check_steps_files(d, meta.get("files") or [])}
         modules_ok = modules_ok and not result["demo_ready"]["errors"]
     if meta.get("no_tickets") or meta.get("mode") == "layer":
         result["ready"] = batches_ok and modules_ok

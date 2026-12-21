@@ -72,6 +72,7 @@ FACTORY_ROOT = Path(__file__).resolve().parents[2]
 if str(FACTORY_ROOT) not in sys.path:
     sys.path.insert(0, str(FACTORY_ROOT))
 
+from core import demo_check  # noqa: E402
 from core import modules  # noqa: E402
 from core import project as proj  # noqa: E402
 from core.report import report_card  # noqa: E402
@@ -154,6 +155,7 @@ class Settings:
     # A ticket may update tests that earlier tickets of the run wrote, where its required behaviour contradicts
     # them; those tickets' acceptance checks then run again (runner.update_earlier_tests).
     update_earlier_tests: bool = True
+    demo_check: object = None   # core.demo_check.CheckSettings
 
 
 def load_settings(config: dict, root: Path) -> Settings:
@@ -175,6 +177,7 @@ def load_settings(config: dict, root: Path) -> Settings:
             reports=report_card.settings_from(config),
             repository=repo_publish.settings_from(config),
             update_earlier_tests=bool(runner.get("update_earlier_tests", True)),
+            demo_check=demo_check.settings_from(config),
         )
     except (KeyError, TypeError, ValueError, re.error) as exc:
         raise RunnerError(f"config: runner settings missing or malformed: {exc}") from exc
@@ -260,7 +263,8 @@ def earlier_tests_prompt(earlier: dict) -> list:
     return lines
 
 
-def check_scope(ticket: dict, unit: proj.Unit, worktree: Path, earlier: dict | None = None) -> dict:
+def check_scope(ticket: dict, unit: proj.Unit, worktree: Path, earlier: dict | None = None,
+                also: tuple = ()) -> dict:
     """Stage the builder's changes and check they stay inside the unit and its scope. `earlier`: test files
     earlier tickets of the run wrote, which the ticket may update too (reported as earlier_tests)."""
     git(worktree, "add", "-A")
@@ -280,6 +284,8 @@ def check_scope(ticket: dict, unit: proj.Unit, worktree: Path, earlier: dict | N
         elif not any(proj.path_matches(rel, a) for a in affected):
             if p in (earlier or {}):
                 updated.append(p)
+            elif rel in also:
+                pass   # e.g. demo-steps.yaml in a DEMO READY project: any ticket keeps it true
             else:
                 problems.append(f"{p} is outside affected_paths")
     result = {"status": "fail" if problems else "pass", "changed": changed, "problems": problems}
@@ -509,7 +515,8 @@ def run_attempt(n: int, ticket: dict, path: Path, project: proj.Project, unit: p
         if not outcome.ok:
             result["problems"].append(f"build failed{f' in phase {phase.name}' if phase else ''}: {outcome.message}")
             return result
-        scope = check_scope(ticket, unit, worktree, earlier_test_files)
+        scope = check_scope(ticket, unit, worktree, earlier_test_files,
+                            (demo_check.STEPS_FILE,) if getattr(project, "demo_ready", False) else ())
         result["scope"] = scope
         problems = [x for x in scope["problems"] if not (phase and x == "the builder changed no files")]
         changed_now = staged_changes(worktree, before)
@@ -845,6 +852,50 @@ def print_summary(state: dict) -> None:
     print(f"  changes  git -C {shown(state['workspace'])} diff {state['base_branch']}...{state['branch']}")
 
 
+def run_demo_check(state: dict, project: proj.Project, unit: proj.Unit, settings: Settings) -> None:
+    """For a completed run of a DEMO READY project: open the app it built in Safari's engine and go through its
+    demo steps (core/demo_check.py). The result goes in the run record for the report card and the console.
+    Never stops the run."""
+    cs = settings.demo_check
+    if cs is None or not cs.enabled or not getattr(project, "demo_ready", False):
+        return
+    code_dir = unit.repo_dir(Path(state["worktree"]))
+    folder = getattr(settings.reports, "folder", None) or "reports"
+    out = project.dir / folder / f"{state['run_id']}-demo"
+    plan = demo_check.start_plan(unit, code_dir)
+    if plan.get("not_an_app"):
+        state["demo_check"] = {"status": "not_an_app", "reason": plan["why_not"]}
+        save_state(project, state)
+        return
+    steps_path = code_dir / demo_check.STEPS_FILE
+    steps, bad = demo_check.load_steps(steps_path) if steps_path.is_file() else (None, [])
+    print(f"\nDemo check: opening the app in {demo_check.engine_name(cs.browser)}"
+          + (f" and going through {demo_check.STEPS_FILE} ({len(steps)} steps)" if steps and not bad else "") + " ...",
+          flush=True)
+    try:
+        result = demo_check.run(code_dir, plan, None if bad else steps, cs, command_env(settings), out,
+                                settings.command_timeout)
+    except Exception as exc:  # noqa: BLE001 - a check must never break the run
+        result = {"status": "skipped", "reason": f"the check could not run: {type(exc).__name__}: {exc}",
+                  "problems": [], "steps": []}
+    if bad:
+        result["problems"] = [f"{demo_check.STEPS_FILE} is not usable, so only the first screen was checked: {b}"
+                              for b in bad] + list(result.get("problems") or [])
+        if result.get("status") == "pass":
+            result["status"] = "fail"
+    result["folder"] = str(out.relative_to(project.dir))
+    state["demo_check"] = result
+    save_state(project, state)
+    if result["status"] == "pass":
+        print(f"  passed: {len(result['steps'])} steps, screenshots in {shown(out)}")
+    elif result["status"] == "fail":
+        print("  found problems:")
+        for line in [s["error"] for s in result["steps"] if s.get("error")][:3] + result["problems"][:5]:
+            print(f"   - {line}")
+    else:
+        print(f"  not done: {result.get('reason')}")
+
+
 def report(state: dict, project: proj.Project, settings: Settings, builder) -> None:
     """Make the run's PDF report card, if reports are on. Never stops the run."""
     rs = settings.reports
@@ -937,6 +988,7 @@ def process_batch(state: dict, batch_dir: Path, project: proj.Project, unit: pro
         raise
     state.update(status="completed", finished=now(), warnings=unit_warnings(unit, Path(state["worktree"])))
     save_state(project, state)
+    run_demo_check(state, project, unit, settings)
     report(state, project, settings, builder)
     add_to_repository(state, project, unit, settings)
     print_summary(state)

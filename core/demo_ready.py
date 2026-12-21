@@ -57,6 +57,25 @@ come before anything in the description that conflicts with them:
 - Offline support (a service worker) only when the description asks for it. Then it updates itself as soon as
   a new build is served (with vite-plugin-pwa: registerType autoUpdate), so a demo never shows an old version.
 - The README starts with "Demo in 2 minutes": how to start it and the steps to show, in order.
+- Demo steps for the factory: the same steps go in `demo-steps.yaml` in the unit folder (in a project draft,
+  write it as `seed/services/<unit>/demo-steps.yaml`). After every completed run the factory opens the app in
+  Safari's engine and does each step, with a screenshot. One action a step (open a page, click a button or link
+  by its exact label, fill a labelled box, choose an option, press a key), and what must then be on screen:
+  ```
+  steps:
+    - say: Open the app
+      open: /
+      expect: Pick a person to begin
+    - say: Maria starts her practice
+      click: Continue as Maria (A2)
+      expect: Mood
+    - say: Maria writes her sentence
+      fill: {label: Your sentence, text: I water the garden every day.}
+    - say: The teacher sees it in the report
+      click: Switch person
+  ```
+  Use the exact labels the tickets give the buttons and boxes, include the cross-role step (another role sees
+  what the first did), and keep it to the demo: 5 to 15 steps.
 - The last ticket of the first batch checks the whole demo: an end-to-end test that follows the README's demo
   steps.
 - If the app has no screens (a command-line tool), it runs with one command, prints clear help, and ships
@@ -72,6 +91,8 @@ This project is shown live on a Mac, in Safari. While you do this ticket:
 - Record every action a person takes in the shared store as it happens (who, what, when), and compute views,
   counts and reports from the stored data and activity, never from fixed numbers, so other roles see it.
 - Keep the demo data and the Reset demo button (if there is one) working.
+- Keep demo-steps.yaml in the unit folder true: when you change a label, a screen or a step it uses, update it
+  in the same ticket (it is always yours to change). The factory follows it in Safari's engine after the run.
 - Use only browser features that work in Safari, and nothing that needs an API key, the internet or another
   service to run. If the app has a service worker, it must update itself as soon as a new build is served.
 If the ticket seems to ask for something against these rules, do it the way that keeps them and say so in your
@@ -146,6 +167,17 @@ def findings(ticket: dict) -> list:
                     continue
                 out.append((field, word, sentence.strip()))
                 break
+    return out
+
+
+def check_steps_files(base: Path, files: list) -> list:
+    """Problems in drafted demo-steps.yaml files, as 'file: what to change' lines."""
+    from core import demo_check
+    out = []
+    for rel in files:
+        if rel.endswith("/" + demo_check.STEPS_FILE) or rel == demo_check.STEPS_FILE:
+            for problem in demo_check.load_steps(base / rel)[1]:
+                out.append(f"{rel}: {problem}")
     return out
 
 

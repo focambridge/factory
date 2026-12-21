@@ -234,12 +234,23 @@ def for_project(name: str) -> dict:
         latest = b["latest"]
         if latest and latest.get("status") == "completed" and latest.get("branch") in unmerged:
             app, buttons = _app(name, b["unit"], latest.get("run_id", ""))
+            demo = latest.get("demo_check") or {}
+            demo_note = ""
+            if demo.get("status") == "fail":
+                first = next((x.get("error") for x in demo.get("steps") or [] if x.get("error")), None) or \
+                    next(iter(demo.get("problems") or []), "")
+                demo_note = (f" But the demo check in {demo.get('browser') or 'Safari'} found problems ({first}): "
+                             "the batch page shows each step with a screenshot. Fix them before you demo it.")
+            elif demo.get("status") == "pass":
+                demo_note = (f" The demo check went through all {len(demo.get('steps') or [])} demo steps in "
+                             f"{demo.get('browser') or 'Safari'} without a problem.")
             return step(f"Look at the built work in {b['unit']}/{b['batch']}, then merge it",
                         f"Every ticket in {b['unit']}/{b['batch']} passed its checks. The work is on the branch "
                         f"{latest['branch']}, not yet in {project.base_branch}. Open the batch to look at it (each "
                         "ticket's report, the report card, the code), then press Merge. Merged tickets count as "
-                        f"done.{app}",
-                        "good", [link("Open the batch", _batch_page(name, b["unit"], b["batch"])), *buttons],
+                        f"done.{demo_note}{app}",
+                        "warn" if demo.get("status") == "fail" else "good",
+                        [link("Open the batch", _batch_page(name, b["unit"], b["batch"])), *buttons],
                         "merging takes a few seconds")
 
     for b in batches:

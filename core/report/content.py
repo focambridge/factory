@@ -176,6 +176,8 @@ class ReportData:
     narrative: dict | None = None
     narrative_note: str = ""
     module_sections: list = field(default_factory=list)   # [{"title", "blocks"}]
+    demo_check: dict | None = None    # core/demo_check.py result, for DEMO READY projects
+    demo_dir: str = ""                # where its screenshots are
 
     @property
     def counts(self) -> dict:
@@ -301,6 +303,9 @@ def gather(project, state: dict, now: dt.datetime | None = None) -> ReportData:
         finished=local_time(state.get("finished")), cost_usd=round(cost, 4),
         warnings=list(state.get("warnings") or []), gate_warnings=list((state.get("gate") or {}).get("warnings") or []),
         units=[unit_info(u) for u in project.units.values()], tickets=tickets,
+        demo_check=state.get("demo_check") if isinstance(state.get("demo_check"), dict) else None,
+        demo_dir=str(project.dir / (state.get("demo_check") or {}).get("folder", "")) if isinstance(
+            state.get("demo_check"), dict) and (state.get("demo_check") or {}).get("folder") else "",
     )
 
 

@@ -142,6 +142,11 @@ def _make_report(req, q, body, p):
     return jobs.start_report(p, str(body.get("run_id", "")), bool(body.get("claude", True))).view()
 
 
+@route("POST", "/api/projects/{p}/demo-check")
+def _demo_check(req, q, body, p):
+    return jobs.start_demo_check(p, str(body.get("run_id", ""))).view()
+
+
 @route("POST", "/api/projects/{p}/setup")
 def _setup(req, q, body, p):
     return jobs.start_setup(p).view()
