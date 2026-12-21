@@ -666,9 +666,48 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
             print("\n  The builder's explanation (last attempt):")
             print("\n".join("    " + line for line in short.splitlines()))
     report.update(status=status, finished=now())
+    report["build_seconds"] = attempts_seconds(report["attempts"])
     write_json(art / "report.json", report)
     entry["cost_usd"] = report["cost_usd"]
+    entry["build_seconds"] = report["build_seconds"]
+    if getattr(builder, "name", "") == "claude" and report["attempts"]:
+        record_build_time(settings, {"at": report["finished"], "project": project.name, "unit": unit.name,
+                                     "ticket": entry["id"], "run": state["run_id"], "status": status,
+                                     "attempts": len(report["attempts"]), "seconds": report["build_seconds"]})
     return status
+
+
+BUILD_TIMES_KEPT = 500
+
+
+def attempts_seconds(attempts: list) -> int:
+    """How long a ticket's attempts took to build and check, together (pauses between tickets not counted)."""
+    total = 0.0
+    for a in attempts:
+        try:
+            total += (dt.datetime.fromisoformat(a["finished"]) - dt.datetime.fromisoformat(a["started"])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            continue
+    return round(total)
+
+
+def record_build_time(settings: Settings, row: dict) -> None:
+    """Add one Claude-built ticket's time to this computer's history (work/build-times.json), which build
+    estimates use. Kept apart from the projects, so it outlives a deleted project."""
+    path = Path(settings.worktrees).parent / "build-times.json"
+    try:
+        rows = json.loads(path.read_text()) if path.is_file() else []
+        rows = rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        rows = []
+    rows = (rows + [row])[-BUILD_TIMES_KEPT:]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(rows, indent=0) + "\n")
+        tmp.replace(path)
+    except OSError:
+        pass
 
 
 def unit_warnings(unit: proj.Unit, worktree: Path) -> list:

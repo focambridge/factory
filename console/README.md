@@ -48,9 +48,12 @@ How the console keeps it:
   taking longer than usual), `then` (what happens when it finishes and what to
   do then) and `limit` (when it gives up). `JobPanel.tsx` shows all of them,
   and for a build, which ticket it is on ("ticket 2 of 5").
-- **Build estimates come from history**: `factory.build_estimate` times this
-  computer's earlier Claude runs (minutes per ticket attempt), falling back to
-  2 to 5 minutes a ticket.
+- **Build estimates come from history**: `factory.build_estimate` uses how long
+  Claude-built tickets really took on this computer (their attempts only: time a
+  run spends paused for review never counts), this project's own tickets once it
+  has five, else every project's, plus about 2 minutes to finish the run. The
+  runner keeps the history in `work/build-times.json`, so it outlives deleted
+  projects. With no history yet: 2 to 5 minutes a ticket.
 - **The backend refuses what the screen would not offer**: a draft cannot be
   saved while Claude is still writing it, or while it has no tickets.
 - **Modules follow the rule too**: a module's layer says what it needs next

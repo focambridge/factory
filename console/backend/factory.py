@@ -250,42 +250,66 @@ DRAFT_EXPECT = "usually 4 to 10 minutes"
 DRAFT_EXPECT_MAX = 10 * 60
 
 
-def _minutes_per_attempt(state: dict) -> float | None:
-    """Minutes per build attempt in one finished Claude run, or None if it says nothing useful."""
-    if "claude" not in str(state.get("builder", "")) or state.get("status") not in ("completed", "failed"):
-        return None
+RUN_FINISH_MINUTES = 2      # after the last ticket: the report card and the built output
+TICKET_SAMPLES = 60         # the latest tickets an estimate looks at
+OWN_SAMPLES = 5             # a project's own history is used once it has this many tickets
+_times_cache: dict = {"at": 0.0, "rows": []}
+
+
+def build_times_file() -> Path:
+    """The runner's history of Claude-built tickets on this computer (core/runner/run_batch.record_build_time)."""
+    return proj.resolve(FACTORY_ROOT, config()["paths"].get("worktrees", "work/worktrees")).parent / "build-times.json"
+
+
+def _ticket_rows() -> list:
+    """Claude-built tickets on this computer, oldest first: {"at", "project", "ticket", "run", "seconds"}.
+    From the runner's history (work/build-times.json), plus earlier tickets read from their reports, so
+    runs from before the history existed count too. Kept for 30 seconds: pages ask often."""
+    import time as _time
+    if _time.time() - _times_cache["at"] < 30:
+        return _times_cache["rows"]
+    rows = []
     try:
-        took = dt.datetime.fromisoformat(state["finished"]) - dt.datetime.fromisoformat(state["started"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    attempts = sum(t.get("attempts") or 0 for t in state.get("tickets", []))
-    if not attempts:
-        return None
-    minutes = took.total_seconds() / 60 / attempts
-    return minutes if 0.2 <= minutes <= 20 else None   # outside that, a pause or a stall, not a build
-
-
-def ticket_minutes(project: proj.Project | None = None) -> tuple:
-    """(low, high, from_history): typical minutes to build one ticket on this computer,
-    from the latest Claude runs of this project, else of any project, else a default."""
-    def samples(states):
-        return [m for m in map(_minutes_per_attempt, states) if m is not None][:8]
-    found = samples(runs(project)) if project else []
-    if not found:
-        folder = projects_dir()
-        states = []
-        for d in folder.iterdir() if folder.is_dir() else []:
-            for f in sorted((d / "runs").glob("*.json"), reverse=True) if (d / "runs").is_dir() else []:
+        data = json.loads(build_times_file().read_text())
+        rows = [r for r in data if isinstance(r, dict) and isinstance(r.get("seconds"), (int, float))]
+    except (OSError, ValueError):
+        pass
+    seen = {(r.get("run"), r.get("ticket")) for r in rows}
+    folder = projects_dir()
+    for f in folder.glob("*/artifacts/*/report.json") if folder.is_dir() else []:
+        try:
+            r = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if "claude" not in str(r.get("builder", "")) or (r.get("run_id"), r.get("ticket")) in seen:
+            continue
+        seconds = r.get("build_seconds")
+        if not isinstance(seconds, (int, float)):
+            seconds = 0.0
+            for a in r.get("attempts") or []:
                 try:
-                    states.append(json.loads(f.read_text()))
-                except (OSError, ValueError):
+                    seconds += (dt.datetime.fromisoformat(a["finished"])
+                                - dt.datetime.fromisoformat(a["started"])).total_seconds()
+                except (KeyError, TypeError, ValueError):
                     continue
-        found = samples(states)
-    if not found:
-        return (*DEFAULT_TICKET_MINUTES, False)
-    typical = statistics.median(found)
-    low = max(1, math.floor(typical * 0.7))
-    return low, max(low + 1, math.ceil(typical * 1.8)), True
+        if seconds > 0:
+            rows.append({"at": r.get("finished") or "", "project": f.parents[2].name, "ticket": r.get("ticket"),
+                         "run": r.get("run_id"), "seconds": seconds})
+    rows.sort(key=lambda r: str(r.get("at") or ""))
+    _times_cache.update(at=_time.time(), rows=rows)
+    return rows
+
+
+def ticket_seconds(project: proj.Project | None = None) -> tuple:
+    """(seconds per ticket, whose): the latest Claude-built tickets on this computer, retries included;
+    this project's once it has enough, else every project's. ([], "") when there are none yet."""
+    rows = _ticket_rows()
+    if project is not None:
+        own = [r["seconds"] for r in rows if r.get("project") == project.name][-TICKET_SAMPLES:]
+        if len(own) >= OWN_SAMPLES:
+            return own, "this project"
+    every = [r["seconds"] for r in rows][-TICKET_SAMPLES:]
+    return every, "this computer"
 
 
 def minutes_text(low: int, high: int) -> str:
@@ -295,14 +319,33 @@ def minutes_text(low: int, high: int) -> str:
     return f"{max(1, round(low / 60))} to {max(2, round(high / 60))} hours"
 
 
+def _per_ticket_text(minutes: float, whose: str) -> str:
+    each = "under a minute" if minutes < 0.75 else f"about {round(minutes)} minute{'' if round(minutes) == 1 else 's'}"
+    return f"{each} a ticket on {whose}"
+
+
 def build_estimate(project: proj.Project, tickets: int) -> dict:
-    """How long building `tickets` tickets usually takes, in words, and an upper bound in seconds."""
-    low, high, from_history = ticket_minutes(project)
+    """How long building `tickets` tickets usually takes, in words, and an upper bound in seconds. From how
+    long tickets really took to build here (time paused for review is not counted), plus the run's finish."""
     n = max(1, tickets)
-    each = f"{minutes_text(low, high)} a ticket" + (" on this computer" if from_history else "")
-    text = (f"usually {minutes_text(low * n, high * n)} for {n} tickets ({each})" if n > 1
-            else f"usually {minutes_text(low, high)}" + (" on this computer" if from_history else ""))
-    return {"tickets": n, "text": text, "max_seconds": high * n * 60}
+    samples, whose = ticket_seconds(project)
+    if samples:
+        mean = statistics.mean(samples) / 60
+        if n == 1:
+            ordered = sorted(samples)
+            p90 = ordered[min(len(ordered) - 1, int(len(ordered) * 0.9))] / 60
+            low, high = max(1, math.floor(mean)), math.ceil(max(p90, mean * 1.5)) + RUN_FINISH_MINUTES
+        else:
+            low, high = max(1, math.floor(mean * n * 0.8)), math.ceil(mean * n * 1.5) + RUN_FINISH_MINUTES
+        each = _per_ticket_text(mean, whose)
+    else:
+        low = DEFAULT_TICKET_MINUTES[0] * n
+        high = DEFAULT_TICKET_MINUTES[1] * n + RUN_FINISH_MINUTES
+        each = f"{DEFAULT_TICKET_MINUTES[0]} to {DEFAULT_TICKET_MINUTES[1]} minutes a ticket"
+    low, high = min(low, high - 1), max(high, low + 1)
+    text = (f"usually {minutes_text(low, high)} for {n} tickets ({each})" if n > 1
+            else f"usually {minutes_text(low, high)} ({each})")
+    return {"tickets": n, "text": text, "max_seconds": high * 60}
 
 
 def unbuilt_tickets(project: proj.Project, batch: Path) -> int:
