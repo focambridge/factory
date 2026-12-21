@@ -183,6 +183,44 @@ The `to` folder must be outside every unit's folder. Paused and failed runs add
 nothing, so they can still be resumed. Turn parts off under `repository:` in
 `config/factory.yaml`.
 
+## Run it: try what was built, on this computer
+
+The console can start what a unit built and open it in your browser: from a
+run's own copy of the code (to try it at a review pause or before you merge)
+or from the merged work. Use **Run it on this computer** on a project's
+Overview tab, or the panel on a batch page when a run pauses for review or
+finishes.
+
+- **A Vite app needs no settings.** If the unit's `package.json` has a
+  `preview` script that uses vite, Run it installs its packages (only when
+  `node_modules` is missing), runs the unit's build command, then
+  `npm run preview -- --port <port> --strictPort`. With only a `dev` script it
+  starts the dev server instead.
+- **Anything else** says how it runs in its `unit.yaml`:
+
+  ```yaml
+  # services/api/unit.yaml
+  serve:
+    command: node server.js   # keeps running; {port} becomes the port the console chose, and PORT is set
+    build: true               # the unit's build command first (the default); false: none; or a command
+    port: 4173                # first port to try; the next free one is used
+    path: /                   # the page to open
+  ```
+
+- **It starts by itself** when a run started from the console pauses for your
+  review or completes (`previews.auto_start` in `config/factory.yaml`), and the
+  next-step banner says where it is running.
+- It keeps running until you press Stop, start another copy of the same unit,
+  continue the run, delete the project, or stop the console. The runner's rules
+  apply: cloud and Claude credentials are removed from its environment, and
+  `runner.forbidden_commands` are refused.
+- Do not put a command that keeps running (such as `npm run dev`) under a
+  unit's `commands:`: the runner runs every one of those on every ticket and
+  waits for it to finish. That is what `serve:` is for.
+
+Each unit runs on its own; starting several units of one project together, in
+order, is not done yet.
+
 ## Optional modules
 
 The factory works from a description and tickets alone. **Modules** are extra
@@ -252,7 +290,7 @@ modules/<name>/
 ## Factory console
 
 The web interface for everything below: projects, tickets, drafting new projects
-with Claude, building, approving, merging and outputs. Every screen says what is
+with Claude, building, approving, running what was built, merging and outputs. Every screen says what is
 happening, how long it takes, and what to do next. See `console/README.md`,
 including "The rule for every screen".
 

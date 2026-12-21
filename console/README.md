@@ -14,7 +14,12 @@ From the factory folder:
 It opens http://localhost:8765 in your browser. It only listens on this computer.
 Stop it with Ctrl+C in the Terminal window.
 
-Options: `--port 9000` to use another port, `--no-browser` to not open a window.
+Options: `--port 9000` to use another port, `--no-browser` to not open a window,
+`--restart` to stop a console that is already running (or paused with Ctrl+Z)
+on the port and start this one in its place. Without `--restart`, a second
+start says what holds the port and what to do. When the factory's code changes
+under a running console (a `git pull`, say), every page shows a note saying it
+needs restarting, with the command.
 
 ## The rule for every screen
 
@@ -73,6 +78,14 @@ questions; when you add a background job, give it `expect`, `then` and `limit`.
   that no longer loads): stops what is running, removes its records, drafts and
   working copies, and optionally its code repository (only when that is safe),
   into the Trash. Drafts can be discarded even while Claude is writing them.
+- **Run it**: start what a unit built and open it in the browser, from a run's
+  copy of the code or the merged work (`console/backend/previews.py`; a unit's
+  `serve:` setting, or a Vite app with none). It starts by itself when a run
+  started here pauses for review or completes, and says what it is doing, how
+  long it takes, and where it is running. Apps are not jobs: they run until
+  stopped and never hold up a build. They stop with the console (Ctrl+C,
+  `--restart` or kill); any left by a console killed outright are stopped the
+  next time it starts (`work/previews/running.json`).
 - **Outputs**: where the code, artifacts and settings are, with Show in Finder,
   a file browser for the project repository, and its recent history.
 - **Report cards**: each run's PDF report card, from the batch page (with a
@@ -96,6 +109,7 @@ console/backend/             Python API (standard library HTTP server)
   jobs.py                    background jobs: runs, resumes, merges, repository set-up; each says how long it takes
   nextstep.py                what to do next on a project or draft (the banner at the top of those pages)
   deleting.py                deleting a project at any stage (to the Trash)
+  previews.py                Run it: starting what a unit built, on this computer, until it is stopped
   drafts.py                  Claude drafting of projects and batches
   planning_guide.md          the rules Claude follows when drafting
   http.py                    routes, including the routes modules add

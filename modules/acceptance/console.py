@@ -279,7 +279,7 @@ def draft_tickets_action(project, uncovered: list) -> dict:
             "body": {"description": "Write tickets that cover these parts of the acceptance spec, which no ticket "
                                     "covers yet: " + ", ".join(uncovered) + ". Use verifies for behaviour the "
                                     "project already has, implements for new behaviour."},
-            "help": "Claude drafts a batch linked to these scenarios and rules (usually 2 to 6 minutes); you "
+            "help": "Claude drafts a batch linked to these scenarios and rules (usually 4 to 10 minutes); you "
                     "review it before it is added."}
 
 

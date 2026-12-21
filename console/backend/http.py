@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import deleting, drafts, factory as fx, jobs, nextstep
+from . import deleting, drafts, factory as fx, jobs, nextstep, previews
 from .factory import BadRequest, NotFound, modules
 
 WEB_DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
@@ -174,7 +174,7 @@ def _project_file(req, q, body, p):
 
 @route("POST", "/api/projects/{p}/draft-batch")
 def _draft_batch(req, q, body, p):
-    return drafts.start_batch_draft(p, body.get("description", "")).view()
+    return drafts.start_batch_draft(p, body.get("description", ""), body.get("project")).view()
 
 
 @route("GET", "/api/jobs")
@@ -195,7 +195,13 @@ def _drafts(req, q, body):
 @route("POST", "/api/drafts")
 def _new_draft(req, q, body):
     return drafts.start_project_draft(body.get("name", "").strip(), body.get("description", ""),
-                                      [str(m) for m in body.get("modules") or []]).view()
+                                      [str(m) for m in body.get("modules") or []],
+                                      body.get("demo_ready", True) is not False).view()
+
+
+@route("POST", "/api/projects/{p}/demo-ready")
+def _demo_ready(req, q, body, p):
+    return fx.set_demo_ready(p, bool(body.get("on")))
 
 
 @route("GET", "/api/drafts/{d}")
@@ -228,6 +234,36 @@ def _discard(req, q, body, d):
     return drafts.discard_draft(d)
 
 
+@route("GET", "/api/projects/{p}/previews")
+def _project_previews(req, q, body, p):
+    return previews.project_view(p)
+
+
+@route("POST", "/api/projects/{p}/previews")
+def _start_preview(req, q, body, p):
+    return previews.start(p, str(body.get("unit", "")), str(body.get("source", ""))).view()
+
+
+@route("GET", "/api/previews")
+def _previews(req, q, body):
+    return [x.view(0) for x in previews.all_previews()]
+
+
+@route("GET", "/api/previews/{i}")
+def _preview(req, q, body, i):
+    return previews.get(i).view(200)
+
+
+@route("POST", "/api/previews/{i}/stop")
+def _stop_preview(req, q, body, i):
+    return previews.stop(previews.get(i)).view()
+
+
+@route("POST", "/api/previews/{i}/restart")
+def _restart_preview(req, q, body, i):
+    return previews.restart(i).view()
+
+
 @route("POST", "/api/open")
 def _open(req, q, body):
     return jobs.open_path(body.get("path", ""))
@@ -258,7 +294,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "FactoryConsole/1.0"
 
     def log_message(self, fmt, *args):  # quieter console
-        if not str(args[0]).startswith(("GET /api/jobs/", "GET /assets/")):
+        line = str(args[0])
+        if not line.startswith(("GET /api/jobs/", "GET /assets/")) and not (line.startswith("GET ") and "/previews" in line):
             super().log_message(fmt, *args)
 
     def do_GET(self):

@@ -8,9 +8,12 @@ import { FileViewer } from "../components/FileViewer";
 import { ModuleTab } from "../components/ModuleBlocks";
 import { NextStep } from "../components/NextStep";
 import { DeleteProject } from "../components/DeleteProject";
+import { DemoReadyBadge, ProjectDemoReady } from "../components/DemoReady";
 import { ReportLink } from "../components/ReportCard";
+import { RunApp } from "../components/RunApp";
 import {
-  Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, money, Note, PathRow, RunChip, StatusChip, useToast, when,
+  Chip, ErrorNote, Explain, Loading, Markdown, money, Note, PathRow, ProjectCrumbs, ProjectDot, RunChip, StatusChip,
+  useToast, when,
 } from "../components/ui";
 
 const TABS: [string, string][] = [
@@ -31,7 +34,7 @@ export function ProjectPage() {
   if (error)
     return (
       <div>
-        <Crumbs items={[["Projects", "/"], [project, null]]} />
+        <ProjectCrumbs project={project} />
         <div className="page-head"><div><h1>{project}</h1></div></div>
         <div className="card next-step tone-border-bad">
           <div className="small next-step-label">Needs your attention</div>
@@ -45,18 +48,22 @@ export function ProjectPage() {
         <DeleteProject project={project} />
       </div>
     );
-  if (!p) return <Loading />;
+  if (!p || p.name !== project) return <Loading />;
+  const tabLabel = (TABS.find(([t]) => t === tab) || [])[1];
   return (
     <div>
-      <Crumbs items={[["Projects", "/"], [p.name, null]]} />
+      <ProjectCrumbs project={p.name} items={tab && tabLabel ? [[tabLabel, null]] : []} />
       <div className="page-head">
         <div>
-          <h1>{p.name}</h1>
+          <h1 className="row" style={{ gap: 10 }}><ProjectDot name={p.name} />{p.name}</h1>
           <p>{p.description}</p>
         </div>
-        <div className="row">
-          <Chip tone="muted">{p.merged_count} of {p.ticket_count} tickets merged</Chip>
-          {p.last_run && <RunChip status={p.last_run.status} />}
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+          <ProjectDemoReady project={p.name} on={p.demo_ready !== false} onChanged={refresh} />
+          <div className="row">
+            <Chip tone="muted">{p.merged_count} of {p.ticket_count} tickets merged</Chip>
+            {p.last_run && <RunChip status={p.last_run.status} />}
+          </div>
         </div>
       </div>
       <NextStep step={next || p.next_step} onChanged={refresh} />
@@ -81,6 +88,7 @@ function Overview({ p }: { p: any }) {
   return (
     <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) 340px" }}>
       <div>
+        <RunApp project={p.name} />
         {(p.check.errors.length > 0 || p.check.warnings.length > 0) && (
           <Note tone={p.check.errors.length ? "bad" : "warn"}>
             Project check:
@@ -157,7 +165,7 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
       {noTickets && (
         <Note tone="warn">
           <b>No tickets yet, so there is nothing to build.</b> Describe what to build first in the box below and press
-          Draft it: Claude drafts a batch of small, testable tickets (usually 2 to 6 minutes), and you review it before
+          Draft it: Claude drafts a batch of small, testable tickets (usually 4 to 10 minutes), and you review it before
           anything is added.
         </Note>
       )}
@@ -217,15 +225,15 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
         </div>
       ))}
       <div className="card">
-        <h2>{noTickets ? "Draft the first tickets" : "Add more work"}</h2>
+        <h2><ProjectDot name={p.name} />{noTickets ? `Draft the first tickets for ${p.name}` : `Add more work to ${p.name}`}</h2>
         <p className="card-sub">
-          Describe what you want {noTickets ? "built first" : "next"} and Claude drafts a batch of tickets for this
-          project (usually 2 to 6 minutes), which you review before it is added. Or start an empty batch and write
-          tickets yourself.
+          Describe what you want {noTickets ? "built first" : "next"} in <b>{p.name}</b> and Claude drafts a batch of
+          tickets for it (usually 4 to 10 minutes), which you review before it is added. Or start an empty batch and
+          write tickets yourself.
         </p>
         {!drafting ? (
           <div className="row">
-            <button className="btn btn-primary" onClick={() => setDrafting(true)}>Draft a new batch with Claude</button>
+            <button className="btn btn-primary" onClick={() => setDrafting(true)}>Draft a new batch for {p.name}</button>
             {p.units.map((u: any) => (
               <button
                 key={u.name}
@@ -243,13 +251,23 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
           </div>
         ) : job ? (
           <Note tone="info">
-            Claude is drafting the batch. Its progress, and how long it usually takes, are shown at the top of this
-            page. When it finishes, the draft opens for you to review.
+            Claude is drafting the batch for {p.name}. Its progress, and how long it usually takes, are shown at the
+            top of this page. When it finishes, the draft opens for you to review.
           </Note>
         ) : (
           <div>
+            <Note tone="info">
+              These tickets go into <b>{p.name}</b> only: {p.description || "no description"}. If this is not the
+              project you mean, choose the right one in the menu first (this form starts empty there).
+              <div style={{ marginTop: 6 }}>
+                <DemoReadyBadge on={p.demo_ready !== false} />{" "}
+                {p.demo_ready !== false
+                  ? "Claude keeps them simple and ready to show in Safari: no passwords, PINs or codes, one-click sign-in, every screen explained."
+                  : "Claude follows your description alone. Switch DEMO READY on at the top of the page to keep the project demo-simple."}
+              </div>
+            </Note>
             <label className="field">
-              <span>What should the new batch do?</span>
+              <span>What should the new batch for {p.name} do?</span>
               <textarea rows={5} value={desc} onChange={(e) => setDesc(e.target.value)}
                 placeholder="e.g. Add a teacher view that lists each pupil's words and how far they got with each stage." />
             </label>
@@ -259,12 +277,12 @@ function Tickets({ p, reload }: { p: any; reload: () => void }) {
                 className="btn btn-primary"
                 disabled={desc.trim().length < 30}
                 onClick={() =>
-                  api.post(`${projectPath(p.name)}/draft-batch`, { description: desc })
+                  api.post(`${projectPath(p.name)}/draft-batch`, { description: desc, project: p.name })
                     .then((j) => { setJob(j.id); reload(); window.scrollTo({ top: 0, behavior: "smooth" }); })
                     .catch((e) => setErr(e.message))
                 }
               >
-                Draft it
+                Draft it for {p.name}
               </button>
               <button className="btn btn-ghost" onClick={() => setDrafting(false)}>Cancel</button>
             </div>

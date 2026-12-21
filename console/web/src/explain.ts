@@ -63,7 +63,7 @@ export const FIELD: Record<string, string> = {
     "How “done” is proven. Each criterion names a concrete result and a command that checks it. The factory runs every one.",
   verification:
     "new_test: Claude writes a test and the factory runs it. existing_test: a test that already exists. static_check: a command such as a build. manual: a person checks it at an approval pause.",
-  size: "XS, S or M. Bigger tickets are refused: they fail more often and are harder to review.",
+  size: "XS or S (the gate's limit). Bigger tickets are refused: they fail more often and are harder to review.",
   risk: "low, medium or high. High risk, manual checks and deleting infrastructure need human approval.",
   approval: "When on, the batch pauses after this ticket so you can look at the result before it continues.",
   dependencies: "Tickets that must be done first. Earlier in this batch, or merged into main from another batch.",

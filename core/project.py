@@ -138,6 +138,8 @@ class Unit:
     source: Path
     # What a completed run copies into the repository: {"output", "to", "command"} or None.
     publish: dict | None = None
+    # How the console runs what the unit built: {"command", "build", "port", "path", "wait_seconds"} or None.
+    serve: dict | None = None
 
     @property
     def label(self) -> str:
@@ -173,6 +175,7 @@ class Project:
     units: dict
     source: Path
     modules: list = field(default_factory=list)   # optional modules the project uses
+    demo_ready: bool = True                        # DEMO READY (core/demo_ready.py); on unless project.yaml says false
 
     @property
     def artifacts(self) -> Path:
@@ -236,6 +239,12 @@ def load_unit(unit_dir: Path, project_platform: str, unit_schema: Path) -> Unit:
             raise ProjectError(f"{source}: publish.to {raw_pub.get('to')!r} must be a folder inside the repository, "
                                "not its root")
         publish = {"output": output, "to": to, "command": raw_pub.get("command")}
+    serve = None
+    if data.get("serve"):
+        raw_serve = data["serve"]
+        serve = {"command": str(raw_serve["command"]).strip(), "build": raw_serve.get("build", True),
+                 "port": raw_serve.get("port"), "path": raw_serve.get("path") or "/",
+                 "wait_seconds": raw_serve.get("wait_seconds")}
     return Unit(
         name=name, kind=kind, dir=unit_dir, path=path,
         packaging=data.get("packaging", "none"),
@@ -246,6 +255,7 @@ def load_unit(unit_dir: Path, project_platform: str, unit_schema: Path) -> Unit:
         services=list(data.get("services") or []),
         source=source,
         publish=publish,
+        serve=serve,
     )
 
 
@@ -277,6 +287,7 @@ def load_project(project_dir: Path, project_schema: Path, unit_schema: Path) -> 
         fixtures=resolve(project_dir, data.get("fixtures", "fixtures")),
         platform=platform, stages=data.get("stages") or [], units=units, source=source,
         modules=list(data.get("modules") or []),
+        demo_ready=data.get("demo_ready", True) is not False,
     )
 
 

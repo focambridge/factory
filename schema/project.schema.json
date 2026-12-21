@@ -13,6 +13,7 @@
     "base_branch": {"type": "string", "minLength": 1, "default": "main"},
     "fixtures": {"type": "string", "minLength": 1, "description": "Prepared changes for the fixture builder: <fixtures>/<ticket-id>/."},
     "platform": {"$ref": "#/$defs/platform", "description": "Default platform for integrations."},
+    "demo_ready": {"type": "boolean", "description": "DEMO READY (on unless false): Claude plans and builds the project to be shown live on this Mac in Safari: no passwords, PINs or codes, one-click sign-in, a short self-explaining flow, demo data, a small project. false: a full project, as the description says."},
     "modules": {
       "type": "array",
       "uniqueItems": true,

@@ -59,6 +59,10 @@ dependencies:
   blocked_by: []
 open_questions: []
 """
+if "a new batch of tickets" in prompt and "mock interview panels" in prompt:
+    # A description about another app: the planner says so and writes nothing.
+    print(json.dumps({"type": "result", "is_error": False, "result": json.dumps({"wrong_project": "It asks for mock interview panels, and this project is a small Python tool.", "files": {}})}))
+    sys.exit(0)
 if "a new batch of tickets" in prompt:
     t2 = ticket.replace("QZ-1", "QZ-2").replace("Add a greet function to the tool", "Add a farewell function to the tool").replace("greet", "bye")
     t2 = t2.replace("blocked_by: []", "blocked_by: [QZ-1]")

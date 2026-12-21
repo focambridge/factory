@@ -221,10 +221,19 @@ class ClaudeBuilder:
             commands,
             "5. Do not commit, push, change branches or otherwise change git state. Do not deploy anything.",
             "6. Do not ask questions. If the ticket cannot be done as written, change nothing and explain why.",
-            "7. End with a short summary of what you changed.",
+            "7. Build on what earlier tickets made, with their exact names: read the files, functions, fields, ids, "
+            "storage keys and demo data that are there before you write. If the ticket's text disagrees with what "
+            "is there, follow what is there and say so in your summary.",
+            "8. Write tests that check behaviour through the app's own functions and screens. Read expected values "
+            "from the demo or seed data rather than hard-coding them, and do not pin down counts, list positions "
+            "or ids that later work may add to, so the tests still pass as the project grows.",
+            "9. End with a short summary of what you changed.",
             "",
             "Every acceptance criterion is verified independently after you finish.",
         ]
+        if ctx.project is not None and getattr(ctx.project, "demo_ready", False):
+            from core import demo_ready
+            parts += [""] + demo_ready.builder_lines()
         parts += self._phase(ctx)
         parts += self._contracts(ctx)
         if ctx.prompt_sections:

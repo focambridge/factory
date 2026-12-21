@@ -27,6 +27,7 @@ import yaml
 from . import drafts
 from . import factory as fx
 from . import jobs
+from . import previews
 from .factory import BadRequest, FACTORY_ROOT, NotFound, proj
 
 
@@ -178,6 +179,10 @@ def delete_project(name: str, confirm: str, delete_code: bool = False) -> dict:
     done = []
     if to_stop:
         done.append("Stopped what was running: " + ", ".join(sorted({j.title for j in to_stop})) + ".")
+    apps = previews.stop_for(name, reason)
+    previews.retire_ports(name)
+    if apps:
+        done.append("Stopped the app" + ("s" if len(apps) > 1 else "") + " running from it: " + ", ".join(apps) + ".")
 
     for wt in _worktrees_dir(name, d):
         if ws and (ws / ".git").is_dir() and not delete_code:

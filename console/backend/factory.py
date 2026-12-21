@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import re
 import shutil
 import statistics
@@ -59,6 +60,26 @@ def projects_dir() -> Path:
     return proj.resolve(FACTORY_ROOT, config()["paths"].get("projects", "projects"))
 
 
+def _code_mtime() -> float:
+    """When the factory's code (console, core, modules, the built web app) last changed on disk."""
+    newest = 0.0
+    for part in ("console/backend", "core", "modules"):
+        for f in (FACTORY_ROOT / part).rglob("*.py"):
+            try:
+                newest = max(newest, f.stat().st_mtime)
+            except OSError:
+                continue
+    for f in (FACTORY_ROOT / "console/web/dist/index.html", FACTORY_ROOT / "config/factory.yaml"):
+        try:
+            newest = max(newest, f.stat().st_mtime)
+        except OSError:
+            continue
+    return newest
+
+
+STARTED_CODE = _code_mtime()   # the code this console started with
+
+
 def public_config() -> dict:
     c = config()
     builder = c.get("builder") or {}
@@ -80,6 +101,10 @@ def public_config() -> dict:
         },
         "claude_installed": shutil.which(str(claude.get("command", "claude"))) is not None,
         "modules": modules.describe(),
+        "demo_ready": {"default": True, "rules": __import__("core.demo_ready", fromlist=["SUMMARY"]).SUMMARY},
+        "pid": os.getpid(),
+        # The code on disk is newer than the code this console runs: it needs restarting to use it.
+        "restart_needed": _code_mtime() > STARTED_CODE + 1,
     }
 
 
@@ -221,8 +246,8 @@ def _ticket_summary(path: Path) -> dict:
 # computer's own earlier Claude runs; other steps have fixed, typical durations.
 
 DEFAULT_TICKET_MINUTES = (2, 5)
-DRAFT_EXPECT = "usually 2 to 6 minutes"
-DRAFT_EXPECT_MAX = 6 * 60
+DRAFT_EXPECT = "usually 4 to 10 minutes"
+DRAFT_EXPECT_MAX = 10 * 60
 
 
 def _minutes_per_attempt(state: dict) -> float | None:
@@ -319,7 +344,23 @@ def project_summary(name: str) -> dict:
         "merged_count": len(merged),
         "last_run": _run_summary(run_states[0]) if run_states else None,
         "modules": list(project.modules),
+        "demo_ready": project.demo_ready,
     }
+
+
+def set_demo_ready(name: str, on: bool) -> dict:
+    """Switch DEMO READY on or off for a project (project.yaml demo_ready). It changes how Claude plans new
+    batches and builds tickets from now on; what is already built stays as it is."""
+    from core import demo_ready
+    project = load(name)
+    before = project.source.read_text()
+    demo_ready.set_in_file(project.source, bool(on))
+    try:
+        load(name)
+    except (BadRequest, NotFound) as exc:
+        project.source.write_text(before)
+        raise BadRequest(f"project.yaml would not load with this change, so nothing was changed: {exc}") from exc
+    return project_summary(name)
 
 
 def project_detail(name: str) -> dict:

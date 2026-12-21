@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import factory as fx
+from . import previews
 from .factory import BadRequest, FACTORY_ROOT, proj
 
 EXIT_MEANING = {0: "completed", 1: "stopped: rejected by the gate or a ticket failed",
@@ -218,7 +219,14 @@ def start_resume(name: str, unit: str, batch: str, run_id: str, approve: list, b
     if auth:
         cmd += ["--auth", auth]
     title = f"Continue {unit}/{batch}" + (f", approving {', '.join(approve)}" if approve else "")
-    return _start("resume", title, name, lambda job: _finish_run(job, _stream(job, cmd, FACTORY_ROOT)),
+
+    def work(job: Job):
+        # The run's code is about to change, so the app started from it stops (it starts again when the run stops).
+        for what in previews.stop_for(name, "the run is continuing, so its code is changing", run_id=run_id):
+            job.log(f"Stopped the app from this run ({what}) while the run continues.")
+        _finish_run(job, _stream(job, cmd, FACTORY_ROOT))
+
+    return _start("resume", title, name, work,
                   {"unit": unit, "batch": batch, "run_id": run_id, "approve": approve,
                    "total": fx.unbuilt_tickets(project, d)}, **_run_timing(project, d, builder))
 
@@ -239,8 +247,26 @@ def _run_timing(project, batch: Path, builder: str | None) -> dict:
 
 def _finish_run(job: Job, code: int) -> None:
     job.exit_code = code
+    if code in (0, 2):
+        _start_app(job)
     job.status = {0: "succeeded", 2: "paused"}.get(code, "failed")
     job.log(f"[{EXIT_MEANING.get(code, 'finished')}]")
+
+
+def _start_app(job: Job) -> None:
+    """The run paused for review or completed: start the app it built, if the unit is one the console can
+    run (console/backend/previews.py). Never fails the run."""
+    unit, batch = job.meta.get("unit"), job.meta.get("batch")
+    if not (job.project and unit and batch):
+        return
+    try:
+        p = previews.after_run(job.project, unit, batch)
+    except Exception as exc:  # noqa: BLE001 - the run itself is fine
+        job.log(f"The app this run built could not be started: {exc}. Use Run it on the batch page to try again.")
+        return
+    if p is not None:
+        job.log(f"Starting the app this run built, so you can try it: {p.url} ({p.expect}). The batch page shows "
+                "when it answers.")
 
 
 def start_report(name: str, run_id: str, claude: bool = True) -> Job:

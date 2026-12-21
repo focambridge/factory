@@ -11,18 +11,24 @@ paths:
   modules: modules              # optional modules (extra layers); a project lists the ones it uses
 
 # Definition-of-Ready gate limits. Anything over these goes back for decomposition.
+# Small on purpose: a ticket does one thing; more, smaller tickets build more reliably than fewer big ones.
+# A title that joins two things ("and", "&", "plus", "as well as") is refused too: split the ticket.
 gate:
-  max_size: M                  # XS | S | M | L | XL
-  max_acceptance_criteria: 7
-  max_affected_paths: 8
-  max_files_estimate: 15
-  max_components: 6            # technical.components
-  max_interfaces: 8            # technical.interfaces
+  max_size: S                  # XS | S | M | L | XL
+  max_acceptance_criteria: 4
+  max_affected_paths: 6
+  max_files_estimate: 10
+  max_components: 4            # technical.components
+  max_interfaces: 3            # technical.interfaces
+  title_and_allowed: []        # fixed phrases a title may hold although they contain "and" (added to the
+                               #   built-in ones: drag and drop, terms and conditions, question and answer, ...)
 
 # Batch runner.
 runner:
   builder: claude              # claude | fixture | noop  (override with --builder)
   max_attempts: 3              # per ticket; a ticket that fails them all stops the batch
+  update_earlier_tests: true   # a ticket may update tests earlier tickets of the run wrote, where its required
+                               #   behaviour contradicts them; those tickets' checks then run again
   command_timeout_seconds: 600
   branch_prefix: factory       # branches are <prefix>/<unit>/<batch>/<timestamp>
   commit_name: Factory
@@ -68,6 +74,18 @@ repository:
   #     output: dist           # folder the unit's build makes
   #     to: docs               # repository folder it is copied to (default site/<unit>)
   # The unit's build command runs first, so the copy matches the last ticket's commit.
+
+# Running what a project built, on this computer: the console's Run it panel (console/backend/previews.py).
+# A unit runs as its unit.yaml's `serve:` says, e.g.
+#   serve:
+#     command: npm start       # keeps running; {port} becomes the port the console chose, and PORT is set
+#     build: true              # the unit's build command first (the default); false: none; or a command
+# Without serve:, a Vite app runs anyway: its build, then vite preview (or its dev server).
+previews:
+  auto_start: true             # start the app when a run started from the console pauses for review or completes
+  open_browser: true           # open it in your browser when it is ready (when you pressed Run it yourself)
+  browser: Safari              # which browser opens it (DEMO READY projects are made for Safari); empty: the default
+  wait_seconds: 90             # how long it may take to answer once started (serve.wait_seconds overrides)
 
 # The claude builder: Claude Code run headless (`claude -p`) in the unit folder.
 builder:

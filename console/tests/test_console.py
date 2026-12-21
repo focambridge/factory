@@ -187,6 +187,59 @@ def test_draft_review_save(console):
     assert status == 400
 
 
+def _project_files(root, name):
+    d = root / "projects" / name
+    return sorted((str(f.relative_to(d)), f.read_bytes()) for f in d.rglob("*") if f.is_file())
+
+
+def test_a_new_batch_goes_to_its_own_project_and_no_other(console):
+    base, root = console
+    before = _project_files(root, "demo")
+    # The form names the project it was filled in for; a request that reaches another project drafts nothing.
+    status, err = call(base, "POST", "/api/projects/demo/draft-batch",
+                       {"description": "Add a median function to the stats module, with tests.", "project": "Other"})
+    assert status == 400 and "filled in for Other" in err["error"] and "Nothing was drafted" in err["error"]
+    # The prompt names the project and asks Claude to check the description is about it.
+    from console.backend import drafts as d
+    assert any("is this request about this project?" in line for line in d.wrong_project_check("demo"))
+    # Claude says the description is about another app: nothing is written to the project, the draft says why.
+    job = wait(base, call(base, "POST", "/api/projects/demo/draft-batch",
+                          {"description": "Run timed mock interview panels for three teachers, with AI feedback.",
+                           "project": "demo"})[1]["id"])
+    assert job["status"] == "failed"
+    assert any(line.startswith("Project: demo.") for line in job["lines"]), job["lines"]
+    assert any("Nothing was drafted for demo" in line and "mock interview panels" in line for line in job["lines"])
+    _, draft = call(base, "GET", f"/api/drafts/{job['meta']['draft_id']}")
+    assert draft["status"] == "wrong_project" and draft["files"] == {}
+    assert draft["next_step"]["title"] == "This description is not about demo"
+    assert draft["next_step"]["chip"] == "Wrong project"
+    _, menu = call(base, "GET", "/api/drafts")
+    assert next(x for x in menu if x["id"] == draft["id"])["label"] == "wrong project"
+    assert call(base, "POST", f"/api/drafts/{draft['id']}/save")[0] == 400
+    assert _project_files(root, "demo") == before
+    assert call(base, "DELETE", f"/api/drafts/{draft['id']}")[0] == 200
+
+
+def test_demo_ready_on_by_default_and_switchable(console):
+    base, root = console
+    # A new project is DEMO READY unless the form switches it off; its project.yaml says which.
+    job = wait(base, call(base, "POST", "/api/drafts", {"name": "D903_Demo",
+                                                        "description": "A tiny quiz tool that greets people politely."})[1]["id"])
+    assert job["status"] == "succeeded" and any("DEMO READY is on" in line for line in job["lines"]), job["lines"]
+    assert "demo_ready: true" in (root / "work" / "drafts" / job["result"]["draft_id"] / "project.yaml").read_text()
+    job = wait(base, call(base, "POST", "/api/drafts", {"name": "D904_Full", "demo_ready": False,
+                                                        "description": "A tiny quiz tool that greets people politely."})[1]["id"])
+    assert any("DEMO READY is off" in line for line in job["lines"])
+    assert "demo_ready: false" in (root / "work" / "drafts" / job["result"]["draft_id"] / "project.yaml").read_text()
+    # An existing project without the setting is on; the switch writes it, and back.
+    assert next(p for p in call(base, "GET", "/api/projects")[1] if p["name"] == "demo")["demo_ready"] is True
+    status, summary = call(base, "POST", "/api/projects/demo/demo-ready", {"on": False})
+    assert status == 200 and summary["demo_ready"] is False
+    assert "demo_ready: false" in (root / "projects" / "demo" / "project.yaml").read_text()
+    assert call(base, "POST", "/api/projects/demo/demo-ready", {"on": True})[1]["demo_ready"] is True
+    assert call(base, "GET", "/api/config")[1]["demo_ready"]["rules"][0] == "No passwords, PINs or codes"
+
+
 def test_open_refuses_outside(console):
     base, _ = console
     status, _ = call(base, "POST", "/api/open", {"path": "/etc"})
@@ -317,3 +370,73 @@ def test_delete_while_claude_is_drafting(tmp_path):
         assert not any((root / "work" / "drafts").iterdir())
     finally:
         proc.terminate()
+
+
+# ------------------------------------------------------------------ starting the console twice
+
+def _start_again(root, port, *extra, timeout=30):
+    return subprocess.run([sys.executable, str(root / "console" / "server.py"), "--no-browser", "--port", str(port),
+                           *extra], capture_output=True, text=True, timeout=timeout,
+                          env={**os.environ, "FACTORY_CONSOLE_FAKE_CLAUDE": str(FAKE), "HOME": str(root / "home")})
+
+
+def _wait_for_new_console(base, old_pid, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            pid = json.loads(urllib.request.urlopen(base + "/api/config", timeout=2).read())["pid"]
+            if pid != old_pid:
+                return pid
+        except (OSError, ValueError, KeyError):
+            pass
+        time.sleep(0.2)
+    raise AssertionError("the new console did not start")
+
+
+def test_a_second_start_says_what_to_do_and_restart_replaces_it(tmp_path):
+    from console.testing import copy_factory, start_console
+    root = copy_factory(tmp_path / "factory")
+    base, first = start_console(root, FAKE)
+    port = int(base.rsplit(":", 1)[1])
+    old_pid = call(base, "GET", "/api/config")[1]["pid"]
+    assert old_pid == first.pid
+    again = _start_again(root, port)
+    assert again.returncode == 1 and "already running" in again.stdout and "--restart" in again.stdout
+    second = subprocess.Popen([sys.executable, str(root / "console" / "server.py"), "--no-browser", "--port", str(port),
+                               "--restart"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              env={**os.environ, "FACTORY_CONSOLE_FAKE_CLAUDE": str(FAKE), "HOME": str(root / "home")})
+    try:
+        new_pid = _wait_for_new_console(base, old_pid)
+        assert new_pid == second.pid and first.wait(timeout=10) is not None
+    finally:
+        second.terminate()
+        first.kill()
+
+
+@pytest.mark.skipif(not shutil.which("lsof"), reason="finding a paused console needs lsof")
+def test_restart_stops_a_paused_console(tmp_path):
+    import signal
+    from console.testing import copy_factory, start_console
+    root = copy_factory(tmp_path / "factory")
+    base, first = start_console(root, FAKE)
+    port = int(base.rsplit(":", 1)[1])
+    first.send_signal(signal.SIGSTOP)   # what Ctrl+Z does
+    again = _start_again(root, port)
+    assert again.returncode == 1 and "Ctrl+Z" in again.stdout and "--restart" in again.stdout
+    second = subprocess.Popen([sys.executable, str(root / "console" / "server.py"), "--no-browser", "--port", str(port),
+                               "--restart"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              env={**os.environ, "FACTORY_CONSOLE_FAKE_CLAUDE": str(FAKE), "HOME": str(root / "home")})
+    try:
+        assert _wait_for_new_console(base, first.pid, timeout=25) == second.pid
+        assert first.wait(timeout=10) is not None
+    finally:
+        second.terminate()
+        first.kill()
+
+
+def test_says_when_its_code_has_changed(console):
+    base, root = console
+    assert call(base, "GET", "/api/config")[1]["restart_needed"] is False
+    later = time.time() + 60
+    os.utime(root / "console" / "backend" / "nextstep.py", (later, later))
+    assert call(base, "GET", "/api/config")[1]["restart_needed"] is True

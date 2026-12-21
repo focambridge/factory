@@ -67,7 +67,7 @@ def test_spec_first_draft(console):
     # The banner at the top says it is step 1 of 2, with the same Approve button, and how long the tickets take.
     step = d["next_step"]
     assert step["chip"] == "Step 1 of 2" and step["title"].startswith("Step 1 of 2: read the acceptance spec")
-    assert step["actions"][0]["path"] == approve["path"] and "2 to 6 minutes" in step["expect"]
+    assert step["actions"][0]["path"] == approve["path"] and "4 to 10 minutes" in step["expect"]
     _, drafts = call(base, "GET", "/api/drafts")
     assert next(x for x in drafts if x["id"] == draft_id)["label"] == "step 1 of 2"
     # There are no tickets yet, so the draft cannot be saved: the project would have nothing to build.
@@ -75,7 +75,7 @@ def test_spec_first_draft(console):
     assert status == 400 and "no tickets yet" in refused["error"]
     # Step 2: approve; Claude drafts the tickets; the approved spec stays as it was.
     started = call(base, "POST", approve["path"])[1]
-    assert started["expect"] == "usually 2 to 6 minutes" and "step 2 of 2" in started["then"]
+    assert started["expect"] == "usually 4 to 10 minutes" and "step 2 of 2" in started["then"]
     assert "gives up" in started["limit"]
     job = wait(base, started["id"])
     assert job["status"] == "succeeded", job["lines"]
@@ -135,7 +135,7 @@ def test_retrofit_existing_project(console):
     ticket_file.unlink()
     _, step = call(base, "GET", "/api/projects/calc/next")
     assert step["title"] == "Draft the tickets that build the acceptance spec" and "F1-S1, R1" in step["text"]
-    assert step["actions"][0]["path"] == "/api/projects/calc/draft-batch" and step["expect"] == "usually 2 to 6 minutes"
+    assert step["actions"][0]["path"] == "/api/projects/calc/draft-batch" and step["expect"] == "usually 4 to 10 minutes"
     ticket_file.write_text(kept)
     # Spec files are saved through the module's route and checked; bad YAML and other paths are refused.
     assert call(base, "PUT", "/api/modules/acceptance/projects/calc/file",

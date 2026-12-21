@@ -11,6 +11,8 @@ import { ErrorNote, Markdown } from "./ui";
 export type StepAction = {
   label: string;
   link?: string;
+  /** An address to open in a new tab, such as an app running on this computer. */
+  href?: string;
   method?: string;
   path?: string;
   body?: any;
@@ -116,7 +118,12 @@ export function NextStep({ step, onChanged, onJob, job: pageJob, onJobDone }: {
           {s.actions.length > 0 && (
             <div className="row" style={{ marginTop: 12 }}>
               {s.actions.map((a) =>
-                a.link && !a.disabled ? (
+                a.href ? (
+                  <a key={a.label} className={`btn ${a.primary ? "btn-primary" : ""}`} href={a.href}
+                    target="_blank" rel="noreferrer">
+                    {a.label}
+                  </a>
+                ) : a.link && !a.disabled ? (
                   <Link key={a.label} className={`btn ${a.primary !== false ? "btn-primary" : ""}`} to={a.link}>
                     {a.label}
                   </Link>

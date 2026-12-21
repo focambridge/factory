@@ -5,9 +5,10 @@ import { Job, useApi } from "../hooks";
 import { GateReport, TicketFindings } from "../components/GateReport";
 import { JobPanel } from "../components/JobPanel";
 import { ReportCard, ReportLink } from "../components/ReportCard";
+import { RunApp } from "../components/RunApp";
 import { FileViewer } from "../components/FileViewer";
 import {
-  CommandBox, Crumbs, ErrorNote, Explain, Loading, money, Note, PathRow, RunChip, StatusChip, VerdictChip,
+  CommandBox, ProjectCrumbs, ErrorNote, Explain, Loading, money, Note, PathRow, RunChip, StatusChip, VerdictChip,
 } from "../components/ui";
 
 export function BatchPage() {
@@ -78,7 +79,7 @@ export function BatchPage() {
 
   return (
     <div>
-      <Crumbs items={[["Projects", "/"], [project, base], ["Tickets", `${base}/tickets`], [`${unit} / ${batch}`, null]]} />
+      <ProjectCrumbs project={project} items={[["Tickets", `${base}/tickets`], [`${unit} / ${batch}`, null]]} />
       <div className="page-head">
         <div>
           <h1>{unit} / {batch}</h1>
@@ -107,7 +108,7 @@ export function BatchPage() {
           <Failure b={b} t={failed} project={project} unit={unit} batch={batch} here={here}
             branchUnmerged={branchUnmerged} run={run} onRetry={start} onMerged={done} options={options} />
         ) : run?.status === "completed" && branchUnmerged ? (
-          <MergeCard project={project} branch={run.branch} onDone={done} base={base} />
+          <MergeCard project={project} branch={run.branch} onDone={done} base={base} unit={b.unit} run={run.run_id} />
         ) : b.gate.verdict !== "READY" ? (
           <>
             <h2>Fix the tickets before building</h2>
@@ -118,7 +119,7 @@ export function BatchPage() {
             <h2>All done</h2>
             <p className="card-sub">
               Every ticket in this batch is built and merged into main. See the result on the project's Outputs tab, or
-              add more work: describe it and Claude drafts a new batch for you to review (usually 2 to 6 minutes).
+              add more work: describe it and Claude drafts a new batch for you to review (usually 4 to 10 minutes).
             </p>
             <div className="row">
               <Link className="btn btn-primary" to={`${base}/outputs`}>See the outputs</Link>
@@ -225,8 +226,10 @@ function Approval({ b, t, run, project, here, onApprove, options }: any) {
       <div className="row" style={{ margin: "10px 0" }}>
         <Link className="btn" to={`${here}/t/${encodeURIComponent(t.file)}`}>Open the ticket and its report</Link>
       </div>
+      <RunApp project={project} unit={b.unit} run={run.run_id} title="Try it before you approve"
+        intro="The app as this run has built it so far, from the run's own copy of the code. Your repository does not change until you merge." />
       {code && (
-        <Explain title="Try the result before approving">
+        <Explain title="Prefer to look at it in Terminal?">
           <p>
             This run's copy of the code (with everything built so far) is here. Your own copy of the project is not
             changed until you merge.
@@ -330,7 +333,9 @@ function MergeButton({ project, branch, onDone }: { project: string; branch: str
   );
 }
 
-function MergeCard({ project, branch, onDone, base }: { project: string; branch: string; onDone: (j: Job) => void; base: string }) {
+function MergeCard({ project, branch, onDone, base, unit, run }: {
+  project: string; branch: string; onDone: (j: Job) => void; base: string; unit: string; run: string;
+}) {
   return (
     <div>
       <h2>Built: look at it, then merge</h2>
@@ -339,6 +344,8 @@ function MergeCard({ project, branch, onDone, base }: { project: string; branch:
         result: the report card below, each ticket's report (click a ticket), or the code on the{" "}
         <Link to={`${base}/outputs`}>Outputs</Link> tab. Then merge it into main: merged tickets count as done.
       </p>
+      <RunApp project={project} unit={unit} run={run} title="Try it before you merge"
+        intro="The finished app, from this run's own copy of the code. Your repository does not change until you merge." />
       <p className="small">
         <b>How long:</b> merging takes a few seconds. <b>Then:</b> the project page shows the next step.
       </p>

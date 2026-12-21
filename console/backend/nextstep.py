@@ -7,7 +7,8 @@ A step is a dict:
     text      a sentence or two: why, what the button does, and what comes after it
     tone      info | good | warn | bad
     expect    how long the action usually takes, in words ("" if it is instant)
-    actions   buttons: {"label", "link"} goes to a console page; {"label", "method", "path",
+    actions   buttons: {"label", "link"} goes to a console page; {"label", "href"} opens an address (such
+              as an app running on this computer) in a new tab; {"label", "method", "path",
               "body", "confirm", "disabled", "help"} calls the API (the same shape as a module's
               action blocks). A reply that is a job is followed on the page; a reply with
               "navigate" goes there.
@@ -27,6 +28,7 @@ from urllib.parse import quote
 from . import drafts
 from . import factory as fx
 from . import jobs
+from . import previews
 from .factory import dor_check, modules, proj
 
 TONES = {"info", "good", "warn", "bad"}
@@ -42,6 +44,10 @@ def step(title: str, text: str, tone: str = "info", actions: list | None = None,
 
 def link(label: str, to: str, primary: bool = True) -> dict:
     return {"label": label, "link": to, "primary": primary}
+
+
+def href(label: str, url: str, primary: bool = False) -> dict:
+    return {"label": label, "href": url, "primary": primary}
 
 
 def call(label: str, path: str, body: dict | None = None, method: str = "POST", confirm: str = "",
@@ -94,6 +100,28 @@ def _job_actions(job: jobs.Job, here: str = "") -> list:
         target = _batch_page(job.project, unit, batch)
         return [] if target == here else [link("Open the batch", target, primary=False)]
     return []
+
+
+# ------------------------------------------------------------------------- apps
+
+def _app(name: str, unit: str, run_id: str) -> tuple:
+    """A sentence and buttons about the app a run built (console/backend/previews.py), for the review
+    and merge steps: where it is running, that it is getting ready, or a button that starts it."""
+    try:
+        info = previews.for_run(name, unit, run_id)
+    except Exception:  # noqa: BLE001 - the step is still right without it
+        return "", []
+    if not info:
+        return "", []
+    p = info.get("preview")
+    if p and p["status"] == "running":
+        return (f" The app this run built is running at {p['url']}: try it there.",
+                [href("Open the app", p["url"])])
+    if p:
+        return (f" The app this run built is getting ready ({p['expect']}); its address appears here when it "
+                "answers.", [])
+    return (" You can also run the app this run built, on this computer.",
+            [call("Run the app", _api(name, "/previews"), {"unit": unit, "source": run_id}, primary=False)])
 
 
 # ---------------------------------------------------------------------- modules
@@ -175,11 +203,13 @@ def for_project(name: str) -> dict:
         if latest and latest.get("status") == "paused":
             waiting_on = next((t for t in latest.get("tickets", []) if t.get("status") == "awaiting_approval"), {})
             tid = waiting_on.get("id", "a ticket")
+            app, buttons = _app(name, b["unit"], latest.get("run_id", ""))
             return step(f"Your review is needed: {tid} in {b['unit']}/{b['batch']}",
                         f"The build paused because {tid} asks for a person to look before it goes on. Open the "
-                        "batch: read what changed (try it if it runs), then press Approve and continue. Nothing "
-                        "is merged until you merge it.",
-                        "warn", [link("Open the batch to review it", _batch_page(name, b["unit"], b["batch"]))])
+                        "batch: read what changed, then press Approve and continue. Nothing is merged until you "
+                        f"merge it.{app}",
+                        "warn", [link("Open the batch to review it", _batch_page(name, b["unit"], b["batch"])),
+                                 *buttons])
 
     for b in batches:
         latest = b["latest"]
@@ -203,11 +233,13 @@ def for_project(name: str) -> dict:
     for b in batches:
         latest = b["latest"]
         if latest and latest.get("status") == "completed" and latest.get("branch") in unmerged:
+            app, buttons = _app(name, b["unit"], latest.get("run_id", ""))
             return step(f"Look at the built work in {b['unit']}/{b['batch']}, then merge it",
                         f"Every ticket in {b['unit']}/{b['batch']} passed its checks. The work is on the branch "
                         f"{latest['branch']}, not yet in {project.base_branch}. Open the batch to look at it (each "
-                        "ticket's report, the report card, the code), then press Merge. Merged tickets count as done.",
-                        "good", [link("Open the batch", _batch_page(name, b["unit"], b["batch"]))],
+                        "ticket's report, the report card, the code), then press Merge. Merged tickets count as "
+                        f"done.{app}",
+                        "good", [link("Open the batch", _batch_page(name, b["unit"], b["batch"])), *buttons],
                         "merging takes a few seconds")
 
     for b in batches:
@@ -268,6 +300,14 @@ def for_draft(d: Path, detail: dict) -> dict:
         return step("Saved", "This draft is in the factory now. The project page shows what to do next.", "good",
                     [link("Go to the project", _page(name, target))], chip="Saved")
 
+    if detail.get("status") == "wrong_project":
+        return step(f"This description is not about {name}",
+                    f"Claude wrote no tickets, because the description reads as work for a different project: "
+                    f"{detail.get('wrong_project')} Nothing was added to {name}. Copy your description from below, "
+                    "open the project it is about, and draft the batch there. Then discard this draft.",
+                    "bad", [call("Discard this draft", f"/api/drafts/{quote(did, safe='')}", method="DELETE",
+                                 confirm="Discard this draft?"), link("All projects", "/", primary=False)], chip="Wrong project")
+
     if detail.get("status") == "drafting":
         why = jobs.last_failure(did)
         reason = (f"It stopped with this message: {why}. " if why else
@@ -309,7 +349,7 @@ def for_draft(d: Path, detail: dict) -> dict:
         if mode == "batch":
             after = (f"Saving adds them to {name}. Then open the batch from the project's Tickets tab and build it "
                      f"({est}).")
-            label = "Add these tickets to the project"
+            label = f"Add these tickets to {name}"
         else:
             after = (f"Saving adds {name} to the menu. Then, on the project page, you create its repository (a few "
                      f"seconds) and build the first batch ({est}).")

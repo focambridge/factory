@@ -61,6 +61,43 @@ export function Loading({ label = "Loading" }: { label?: string }) {
   );
 }
 
+/** Each project's own colour, from its name, so a page shows at a glance which project it is in. Twelve
+ *  colours that look clearly different (neighbours in the list differ most); the name is always shown too. */
+const PROJECT_COLOURS = ["#2563eb", "#dc2626", "#16a34a", "#9333ea", "#ea580c", "#0891b2",
+  "#db2777", "#65a30d", "#4f46e5", "#ca8a04", "#0d9488", "#92400e"];
+
+export function projectColour(name: string): string {
+  let h = 7;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return PROJECT_COLOURS[h % PROJECT_COLOURS.length];
+}
+
+export function ProjectDot({ name }: { name: string }) {
+  return <span className="project-dot" aria-hidden style={{ background: projectColour(name) }} />;
+}
+
+/** The top of every page that belongs to a project: which project it is, in its colour, and the way back up.
+ *  `items` are the steps after the project (Tickets, a batch, a ticket). */
+export function ProjectCrumbs({ project, items = [] }: { project: string; items?: [string, string | null][] }) {
+  const colour = projectColour(project);
+  return (
+    <nav className="project-bar" aria-label="Breadcrumb" style={{ borderLeftColor: colour, background: `${colour}0f` }}>
+      <Link to="/">Projects</Link>
+      <span aria-hidden>/</span>
+      <span className="project-bar__project">
+        <ProjectDot name={project} />
+        <span className="project-bar__label">Project</span>
+        {items.length ? <Link to={`/p/${encodeURIComponent(project)}`}><b>{project}</b></Link> : <b>{project}</b>}
+      </span>
+      {items.map(([label, to], i) => (
+        <span key={i} className="project-bar__step">
+          <span aria-hidden>/</span> {to ? <Link to={to}>{label}</Link> : <span>{label}</span>}
+        </span>
+      ))}
+    </nav>
+  );
+}
+
 export function Crumbs({ items }: { items: [string, string | null][] }) {
   return (
     <nav className="crumbs" aria-label="Breadcrumb">

@@ -6,7 +6,10 @@ import { TicketView } from "../components/TicketView";
 import { TicketFindings } from "../components/GateReport";
 import { ModuleSections } from "../components/ModuleBlocks";
 import { NextStep } from "../components/NextStep";
-import { Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, Note, useToast, VerdictChip } from "../components/ui";
+import { DemoReadyBadge } from "../components/DemoReady";
+import {
+  Chip, Crumbs, ErrorNote, Explain, Loading, Markdown, Note, ProjectCrumbs, ProjectDot, useToast, VerdictChip,
+} from "../components/ui";
 
 export function DraftPage() {
   const { draftId = "" } = useParams();
@@ -53,17 +56,24 @@ export function DraftPage() {
 
   return (
     <div>
-      <Crumbs items={[["Projects", "/"], [`Draft: ${d.name}${kind}`, null]]} />
+      {d.mode === "project"
+        ? <Crumbs items={[["Projects", "/"], [`New project${d.saved ? " (saved)" : " (draft, not saved yet)"}: ${d.name}`, null]]} />
+        : <ProjectCrumbs project={d.name}
+            items={[[d.mode === "batch" ? `New batch${d.saved ? " (added)" : " (draft, not added yet)"}`
+              : `Adding ${d.layer}${d.saved ? " (added)" : " (draft)"}`, null]]} />}
       <div className="page-head">
         <div>
-          <h1>{d.mode === "batch" ? `New batch for ${d.name}` : d.mode === "layer" ? `${d.name}: ${d.module_blocks?.[0]?.title || d.layer}` : `Draft: ${d.name}`}</h1>
+          <h1 className="row" style={{ gap: 10 }}>{d.mode !== "project" && <ProjectDot name={d.name} />}{d.mode === "batch" ? `New batch for ${d.name}` : d.mode === "layer" ? `${d.name}: ${d.module_blocks?.[0]?.title || d.layer}` : `Draft: ${d.name}`}</h1>
           <p>
             Review what Claude planned. Read each ticket, edit anything, or tell Claude what to change. Nothing is added
             to the factory until you save.
           </p>
         </div>
-        {job ? <Chip tone="info">Claude is writing</Chip> : d.saved ? <Chip tone="good">Saved</Chip>
-          : <Chip tone={chipTone(d.next_step)}>{d.next_step?.chip || (ready ? "Ready to save" : "Needs attention")}</Chip>}
+        <div className="row" style={{ gap: 6 }}>
+          {d.mode !== "layer" && d.demo_ready !== undefined && <DemoReadyBadge on={d.demo_ready !== false} />}
+          {job ? <Chip tone="info">Claude is writing</Chip> : d.saved ? <Chip tone="good">Saved</Chip>
+            : <Chip tone={chipTone(d.next_step)}>{d.next_step?.chip || (ready ? "Ready to save" : "Needs attention")}</Chip>}
+        </div>
       </div>
 
       <NextStep step={job ? null : d.next_step} job={job} onJob={setJob} onChanged={reload}
@@ -79,6 +89,13 @@ export function DraftPage() {
         </div>
       )}
       {(job || d.next_step?.job) && <ErrorNote error={err} />}
+
+      {d.description && (
+        <div className="card">
+          <h2>What you asked for{d.mode === "project" ? "" : ` in ${d.name}`}</h2>
+          <p className="asked">{d.description}</p>
+        </div>
+      )}
 
       {d.summary && (
         <div className="card">
@@ -179,7 +196,7 @@ export function DraftPage() {
             <h2>Save</h2>
             <p className="card-sub">
               {d.mode === "batch"
-                ? `Adds the new tickets to ${d.name}.`
+                ? `Adds the new tickets to ${d.name}, and to no other project.`
                 : d.mode === "layer"
                 ? `Adds these files to ${d.name} and lists ${d.layer} in its project.yaml.`
                 : `Adds ${d.name} to the factory and the menu. Next you create its repository and build it.`}
@@ -189,7 +206,7 @@ export function DraftPage() {
             <div className="row">
               <button className="btn btn-primary" disabled={!d.has_tickets && d.mode !== "layer"}
                 onClick={() => api.post(`${path}/save`).then((r) => { toast("Saved"); navigate(r.navigate || `/p/${encodeURIComponent(r.project)}`); }).catch((e) => setErr(e.message))}>
-                {d.mode === "batch" ? "Add these tickets to the project" : d.mode === "layer" ? "Add to the project" : "Save the project"}
+                {d.mode === "batch" ? `Add these tickets to ${d.name}` : d.mode === "layer" ? `Add to ${d.name}` : "Save the project"}
               </button>
               <button className="btn btn-danger"
                 onClick={() => { if (window.confirm("Discard this draft?")) api.del(path).then(() => navigate("/")); }}>

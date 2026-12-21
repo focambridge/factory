@@ -151,6 +151,9 @@ class Settings:
     set_env: dict
     reports: object = None      # core.report.report_card.ReportSettings
     repository: object = None   # core.runner.publish.RepoSettings
+    # A ticket may update tests that earlier tickets of the run wrote, where its required behaviour contradicts
+    # them; those tickets' acceptance checks then run again (runner.update_earlier_tests).
+    update_earlier_tests: bool = True
 
 
 def load_settings(config: dict, root: Path) -> Settings:
@@ -171,6 +174,7 @@ def load_settings(config: dict, root: Path) -> Settings:
             set_env={str(k): str(v) for k, v in (runner.get("set_env") or {}).items()},
             reports=report_card.settings_from(config),
             repository=repo_publish.settings_from(config),
+            update_earlier_tests=bool(runner.get("update_earlier_tests", True)),
         )
     except (KeyError, TypeError, ValueError, re.error) as exc:
         raise RunnerError(f"config: runner settings missing or malformed: {exc}") from exc
@@ -228,8 +232,37 @@ def run_command(name: str, command: str, cwd: Path, log: Path, log_root: Path,
     return result
 
 
-def check_scope(ticket: dict, unit: proj.Unit, worktree: Path) -> dict:
-    """Stage the builder's changes and check they stay inside the unit and its scope."""
+TEST_FILE = re.compile(r"(^|/)(tests?|__tests__)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)test_[^/]+\.py$|_test\.py$")
+
+
+def earlier_tests(state: dict, entry: dict, worktree: Path, unit: proj.Unit) -> dict:
+    """Test files in the unit that earlier tickets of this run added or changed: repository path -> their ids."""
+    out: dict = {}
+    for e in state["tickets"]:
+        if e is entry or e["id"] == entry["id"]:
+            break
+        if not e.get("commit"):
+            continue
+        for p in git(worktree, "show", "--name-only", "--format=", e["commit"]).splitlines():
+            if p and TEST_FILE.search(p) and unit.from_repo(p) is not None:
+                out.setdefault(p, []).append(e["id"])
+    return out
+
+
+def earlier_tests_prompt(earlier: dict) -> list:
+    lines = ["## Tests from earlier tickets in this run",
+             "Earlier tickets of this run wrote these test files. If what this ticket must do contradicts one of "
+             "them (for example it changes a state an old test pinned down), you may update that test, even though "
+             "it is not in affected_paths: change only the expectation this ticket changes, keep the test names, "
+             "and keep checking the earlier behaviour that still holds. The factory then runs those tickets' "
+             "acceptance checks again. Do not change these files for any other reason."]
+    lines += [f"- `{p}` (from {', '.join(ids)})" for p, ids in sorted(earlier.items())]
+    return lines
+
+
+def check_scope(ticket: dict, unit: proj.Unit, worktree: Path, earlier: dict | None = None) -> dict:
+    """Stage the builder's changes and check they stay inside the unit and its scope. `earlier`: test files
+    earlier tickets of the run wrote, which the ticket may update too (reported as earlier_tests)."""
     git(worktree, "add", "-A")
     out = git(worktree, "diff", "--cached", "--name-only", "--no-renames", "-z", strip=False)
     changed = sorted(p for p in out.split("\0") if p)
@@ -237,15 +270,22 @@ def check_scope(ticket: dict, unit: proj.Unit, worktree: Path) -> dict:
     affected = [str(p) for p in scope.get("affected_paths") or []]
     protected = [str(p) for p in scope.get("protected_paths") or []]
     problems = [] if changed else ["the builder changed no files"]
+    updated = []
     for p in changed:
         rel = unit.from_repo(p)
         if rel is None:
             problems.append(f"{p} is outside the unit folder {unit.path}/")
-        elif not any(proj.path_matches(rel, a) for a in affected):
-            problems.append(f"{p} is outside affected_paths")
         elif any(proj.path_matches(rel, x) for x in protected):
             problems.append(f"{p} is a protected path")
-    return {"status": "fail" if problems else "pass", "changed": changed, "problems": problems}
+        elif not any(proj.path_matches(rel, a) for a in affected):
+            if p in (earlier or {}):
+                updated.append(p)
+            else:
+                problems.append(f"{p} is outside affected_paths")
+    result = {"status": "fail" if problems else "pass", "changed": changed, "problems": problems}
+    if updated:
+        result["earlier_tests"] = updated
+    return result
 
 
 def staged_changes(worktree: Path, since_tree: str) -> list:
@@ -423,7 +463,8 @@ def build_record(outcome) -> dict:
 
 def run_attempt(n: int, ticket: dict, path: Path, project: proj.Project, unit: proj.Unit, run: modules.RunContext,
                 parent: str, art: Path, log_dir: Path, settings: Settings, builder, mods: list, phases: list,
-                feedback: list, commands_spec: dict) -> dict:
+                feedback: list, commands_spec: dict, earlier_test_files: dict | None = None,
+                earlier_tickets: dict | None = None) -> dict:
     """One attempt: the builder (once, or once per phase), then every check.
 
     Returns build, scope, phases, commands, criteria, checks, phase_checks
@@ -454,6 +495,8 @@ def run_attempt(n: int, ticket: dict, path: Path, project: proj.Project, unit: p
             commands={k: str(v) for k, v in commands_spec.items()},
             phase=phase, phase_number=i + 1, phase_count=len(steps), frozen_files=sorted(earlier))
         ctx.prompt_sections = [line for m in mods for line in (m.prompt(ctx) or [])]
+        if earlier_test_files:
+            ctx.prompt_sections += earlier_tests_prompt(earlier_test_files)
         outcome = builder.build(ctx)
         cost = outcome.details.get("cost_usd")
         if isinstance(cost, (int, float)):
@@ -466,7 +509,7 @@ def run_attempt(n: int, ticket: dict, path: Path, project: proj.Project, unit: p
         if not outcome.ok:
             result["problems"].append(f"build failed{f' in phase {phase.name}' if phase else ''}: {outcome.message}")
             return result
-        scope = check_scope(ticket, unit, worktree)
+        scope = check_scope(ticket, unit, worktree, earlier_test_files)
         result["scope"] = scope
         problems = [x for x in scope["problems"] if not (phase and x == "the builder changed no files")]
         changed_now = staged_changes(worktree, before)
@@ -494,6 +537,19 @@ def run_attempt(n: int, ticket: dict, path: Path, project: proj.Project, unit: p
     result["commands"] = [run_command(name, str(cmd), unit_dir, log_dir / f"{name}.log", art, settings, cache)
                           for name, cmd in commands_spec.items()]
     result["criteria"] = check_criteria(ticket, unit_dir, settings, log_dir, art, cache, result["commands"])
+    # Tests of earlier tickets that this ticket updated: their acceptance checks must still pass.
+    touched = sorted({tid for p in result["scope"].get("earlier_tests") or []
+                      for tid in (earlier_test_files or {}).get(p, [])})
+    for tid in touched:
+        other = (earlier_tickets or {}).get(tid)
+        if other is None:
+            continue
+        sub = log_dir / f"earlier-{tid}"
+        sub.mkdir(parents=True, exist_ok=True)
+        for c in check_criteria(other, unit_dir, settings, sub, art, cache, result["commands"]):
+            c["id"] = f"{tid} {c['id']}"
+            c["detail"] = c.get("detail") or f"{tid}'s check, run again because this ticket updated its tests"
+            result["criteria"].append(c)
     if mods:
         staged = git(worktree, "write-tree")
         ctx = modules.CheckContext(
@@ -539,6 +595,14 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
     print(f"\n{entry['id']} (sequence {entry['sequence']}): {ticket.get('title')}")
     if phases:
         print("  phases: " + ", ".join(p.name for p in phases))
+    earlier: dict = {}
+    earlier_tickets: dict = {}
+    if settings.update_earlier_tests:
+        earlier = earlier_tests(state, entry, worktree, unit)
+        for e in state["tickets"]:
+            if any(e["id"] in ids for ids in earlier.values()) and (batch_dir / e["file"]).is_file():
+                earlier_tickets[e["id"]] = proj.effective_ticket(dor_check.load_ticket(batch_dir / e["file"]),
+                                                                 unit, project)
     feedback: list = []
     status = "failed"
     for n in range(1, settings.max_attempts + 1):
@@ -552,7 +616,7 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
         log_dir.mkdir(parents=True, exist_ok=True)
         attempt = {"attempt": n, "started": now()}
         r = run_attempt(n, ticket, path, project, unit, run, parent, art, log_dir, settings, builder, mods, phases,
-                        feedback, commands_spec)
+                        feedback, commands_spec, earlier, earlier_tickets)
         report["cost_usd"] = round(report["cost_usd"] + r["cost_usd"], 4)
         passed = (not r["problems"] and r["build"] is not None and r["build"]["ok"]
                   and all(c["status"] == "pass" for c in r["commands"])
@@ -574,6 +638,10 @@ def process_ticket(state: dict, entry: dict, batch_dir: Path, project: proj.Proj
             leftovers = [line[3:] for line in git(worktree, "status", "--porcelain", "-uall").splitlines()]
             report.update(commit=commit, changed_files=r["scope"]["changed"], not_committed=leftovers)
             print(f"  attempt {n}: pass, committed {commit[:8]} ({r['build']['message']})")
+            if r["scope"].get("earlier_tests"):
+                report["earlier_tests_updated"] = r["scope"]["earlier_tests"]
+                print("  updated earlier tests (their tickets' checks passed again): "
+                      + ", ".join(r["scope"]["earlier_tests"]))
             break
         feedback = failure_feedback(r["problems"], r["phase_checks"] + r["commands"] + r["criteria"] + r["checks"],
                                     art)

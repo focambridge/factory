@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useApi } from "../hooks";
+import { ProjectDot } from "./ui";
 
 export function Sidebar() {
   const { data: projects, reload: reloadProjects } = useApi<any[]>("/api/projects", 5000);
@@ -39,7 +40,7 @@ export function Sidebar() {
         </button>
         {(projects || []).map((p) => (
           <NavLink key={p.name} to={`/p/${encodeURIComponent(p.name)}`}>
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{p.name}</span>
+            <span className="nav-project"><ProjectDot name={p.name} />{p.name}</span>
             {p.ticket_count ? (
               <span className="count">
                 {p.merged_count}/{p.ticket_count}
@@ -52,9 +53,9 @@ export function Sidebar() {
             <div className="nav-section">Drafts to review</div>
             {openDrafts.map((d) => (
               <NavLink key={d.id} to={`/drafts/${encodeURIComponent(d.id)}`}>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {d.name}
-                  {d.mode === "batch" ? " (new batch)" : ""}
+                <span className="nav-project" title={d.mode === "project" ? `New project ${d.name}` : `New batch for ${d.name}`}>
+                  {d.mode !== "project" && <ProjectDot name={d.name} />}
+                  {d.mode === "batch" ? `New batch for ${d.name}` : d.mode === "layer" ? `${d.name}: adding a layer` : `New project ${d.name}`}
                 </span>
                 <span className="count">{d.label || (d.status === "drafting" ? "drafting" : d.ready ? "ready" : "check")}</span>
               </NavLink>

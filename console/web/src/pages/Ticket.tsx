@@ -6,7 +6,7 @@ import { TicketView } from "../components/TicketView";
 import { TicketFindings } from "../components/GateReport";
 import { FileViewer } from "../components/FileViewer";
 import { ModuleSections } from "../components/ModuleBlocks";
-import { Chip, Crumbs, ErrorNote, Explain, Loading, money, Note, StatusChip, useToast, VerdictChip } from "../components/ui";
+import { Chip, ProjectCrumbs, ErrorNote, Explain, Loading, money, Note, StatusChip, useToast, VerdictChip } from "../components/ui";
 import { FIELD } from "../explain";
 
 export function TicketPage() {
@@ -22,7 +22,8 @@ export function TicketPage() {
   if (!t) return <Loading />;
   return (
     <div>
-      <Crumbs items={[["Projects", "/"], [project, base], [`${unit} / ${batch}`, batchUrl], [t.ticket?.id || file, null]]} />
+      <ProjectCrumbs project={project}
+        items={[["Tickets", `${base}/tickets`], [`${unit} / ${batch}`, batchUrl], [t.ticket?.id || file, null]]} />
       <div className="page-head">
         <div className="row">
           {t.status && <StatusChip status={t.status.status} />}

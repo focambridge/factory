@@ -73,6 +73,10 @@ MAX_AFFECTED_PATHS: int
 MAX_FILES_ESTIMATE: int
 MAX_COMPONENTS: int
 MAX_INTERFACES: int
+# Fixed phrases a title may contain although they hold "and" (config gate.title_and_allowed adds to these).
+TITLE_AND_ALLOWED: list = ["drag and drop", "black and white", "terms and conditions", "question and answer",
+                           "q and a", "pros and cons", "trial and error", "read and write", "copy and paste",
+                           "search and replace", "find and replace", "rock and roll"]
 
 AUTOMATED_METHODS = {"new_test", "existing_test", "static_check"}
 
@@ -152,6 +156,7 @@ def apply_config(config: dict, root: Path) -> None:
     """Set the module-level paths and limits. Missing keys are an error, not a silent default."""
     global SCHEMA_PATH, PROJECT_SCHEMA_PATH, UNIT_SCHEMA_PATH
     global MAX_SIZE, MAX_CRITERIA, MAX_AFFECTED_PATHS, MAX_FILES_ESTIMATE, MAX_COMPONENTS, MAX_INTERFACES
+    global TITLE_AND_ALLOWED
     try:
         paths, gate = config["paths"], config["gate"]
         SCHEMA_PATH = resolve(root, paths["schema"])
@@ -163,6 +168,8 @@ def apply_config(config: dict, root: Path) -> None:
         MAX_FILES_ESTIMATE = int(gate["max_files_estimate"])
         MAX_COMPONENTS = int(gate["max_components"])
         MAX_INTERFACES = int(gate["max_interfaces"])
+        extra = [str(x).lower() for x in gate.get("title_and_allowed") or []]
+        TITLE_AND_ALLOWED = sorted(set(TITLE_AND_ALLOWED) | set(extra))
     except (KeyError, TypeError) as exc:
         raise ValueError(f"config is missing or has a malformed key: {exc}") from exc
     if MAX_SIZE not in SIZE_ORDER:
@@ -302,8 +309,12 @@ def check_content(ticket: dict, report: Report) -> None:
     if match:
         report.warnings.append(f"goal.outcome: vague term {match.group(0)!r}")
 
-    if re.search(r"\band\b", str(ticket.get("title") or ""), re.IGNORECASE):
-        report.warnings.append("title contains 'and': may bundle two outcomes")
+    joined = title_joins(str(ticket.get("title") or ""))
+    if joined:
+        report.decompose.append(
+            f"the title joins two things with {joined!r}: a ticket does one thing. Split it into two tickets, "
+            "the second after the first; the second lists the first in dependencies.blocked_by and may refer to it "
+            "by id (\"uses the deck from CARD-5\") instead of repeating it")
 
     scope = ticket.get("scope") or {}
     for key in ("affected_paths", "protected_paths"):
@@ -321,6 +332,49 @@ def check_content(ticket: dict, report: Report) -> None:
 
     if risk.get("level") == "high":
         report.warnings.append("high risk: routes to human approval before merge")
+
+
+def title_joins(title: str) -> str | None:
+    """The joining word in a title that bundles two things ('and', '&', 'plus', 'as well as'), or None.
+    Fixed phrases such as "drag and drop" are allowed."""
+    text = title.lower()
+    for phrase in TITLE_AND_ALLOWED:
+        text = text.replace(phrase, " ")
+    m = re.search(r"\b(and|plus|as well as|along with|together with)\b|&", text)
+    return m.group(0) if m else None
+
+
+def check_mentions(entries: list, index: dict | None) -> None:
+    """A ticket may build on earlier tickets, by id, when the order is straight: every ticket id it mentions
+    (outside scope.out) must come earlier and be in its dependencies.blocked_by. Problems go on its report."""
+    seq_of = {e["ticket"].get("id"): as_int(e["ticket"].get("sequence")) for e in entries
+              if isinstance(e["ticket"].get("id"), str)}
+    known = set(seq_of) | set(index or {})
+    if not known:
+        return
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])(" + "|".join(re.escape(k) for k in sorted(known, key=len, reverse=True))
+                         + r")(?![A-Za-z0-9_-])")
+    for e in entries:
+        t, report = e["ticket"], e["report"]
+        own_id, own = t.get("id"), as_int(t.get("sequence"))
+        deps = {str(d) for d in (t.get("dependencies") or {}).get("blocked_by") or []}
+        mentioned: dict = {}
+        for path, text in walk_strings(t):
+            if path.startswith(("$.scope.out", "$.dependencies", "$.id")):
+                continue
+            for m in pattern.finditer(text):
+                if m.group(1) != own_id:
+                    mentioned.setdefault(m.group(1), path)
+        for tid, path in sorted(mentioned.items()):
+            later = tid in seq_of and own is not None and seq_of[tid] is not None and seq_of[tid] > own
+            if later:
+                report.needs_info.append(
+                    f"{path} mentions {tid}, which comes later in the batch (sequence {seq_of[tid]}): a ticket "
+                    "may only build on earlier tickets. Put them in the right order, or remove the mention")
+            elif tid not in deps:
+                report.needs_info.append(
+                    f"{path} mentions {tid} but dependencies.blocked_by does not list it: add it, so {tid} is "
+                    "built (and merged, if it is in another batch) before this ticket")
 
 
 def check_technical(ticket: dict, report: Report) -> None:
@@ -539,6 +593,8 @@ def check_directory(directory: Path, repo: Path | None = None) -> dict:
                     f"{label} (sequence {own}) is blocked by {dep} (sequence {seq_of[dep]}), "
                     f"which is not processed before it"
                 )
+
+    check_mentions(entries, project.ticket_index() if project else None)
 
     if context:
         check_project_batch(context, repo, directory, entries, external, errors, warnings)

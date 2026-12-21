@@ -1,6 +1,6 @@
 // Delete a project at any stage. Says what goes, where it goes (the Trash, so it can be got back),
 // what is kept, how long it takes and what happens next; the button says why it is grey.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, projectPath } from "../api";
 import { useApi } from "../hooks";
@@ -26,7 +26,32 @@ export function DeleteProject({ project, startOpen = false }: { project: string;
   );
 }
 
-function DeleteForm({ project, onCancel }: { project: string; onCancel: () => void }) {
+/** The delete form in a dialog over the page (the home page's project cards). Escape or Cancel closes it. */
+export function DeleteDialog({ project, onClose, onDeleted }: {
+  project: string; onClose: () => void; onDeleted: (result: any) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const busy = useRef(false);
+  useEffect(() => {
+    box.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy.current) onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy.current) onClose(); }}>
+      <div className="card modal" role="dialog" aria-modal="true" aria-label={`Delete ${project}`} tabIndex={-1} ref={box}
+        style={{ borderColor: "#f5bcc2" }}>
+        <h2>Delete {project}</h2>
+        <DeleteForm project={project} onCancel={onClose} onDeleted={onDeleted} onBusy={(b) => { busy.current = b; }} />
+      </div>
+    </div>
+  );
+}
+
+function DeleteForm({ project, onCancel, onDeleted, onBusy }: {
+  project: string; onCancel: () => void; onDeleted?: (result: any) => void; onBusy?: (busy: boolean) => void;
+}) {
   const navigate = useNavigate();
   const { data: info, error } = useApi<any>(`${projectPath(project)}/delete-info`);
   const [typed, setTyped] = useState("");
@@ -39,10 +64,11 @@ function DeleteForm({ project, onCancel }: { project: string; onCancel: () => vo
   const named = typed.trim() === project;
   const del = () => {
     setBusy(true);
+    onBusy?.(true);
     setErr(null);
     api.post(`${projectPath(project)}/delete`, { confirm: typed.trim(), delete_code: withCode })
-      .then((r) => navigate("/", { state: { deleted: r } }))
-      .catch((e) => { setErr(e.message); setBusy(false); });
+      .then((r) => (onDeleted ? onDeleted(r) : navigate("/", { state: { deleted: r } })))
+      .catch((e) => { setErr(e.message); setBusy(false); onBusy?.(false); });
   };
   return (
     <div className="stack">

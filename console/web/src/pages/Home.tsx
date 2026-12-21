@@ -1,6 +1,9 @@
+import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useApi } from "../hooks";
-import { Explain, Loading, Note, RunChip, when } from "../components/ui";
+import { DeleteDialog } from "../components/DeleteProject";
+import { DemoReadyBadge } from "../components/DemoReady";
+import { Explain, Loading, Note, ProjectDot, RunChip, when } from "../components/ui";
 
 export function Flow() {
   const steps: [string, string][] = [
@@ -24,7 +27,8 @@ export function Flow() {
 }
 
 export function HomePage() {
-  const { data, error } = useApi<any[]>("/api/projects");
+  const { data, error, reload } = useApi<any[]>("/api/projects");
+  const [deleting, setDeleting] = useState<string | null>(null);
   const { data: config } = useApi<any>("/api/config");
   const location = useLocation();
   const navigate = useNavigate();
@@ -85,10 +89,14 @@ export function HomePage() {
       )}
       <div className="grid grid-2">
         {(data || []).map((p) => (
-          <Link className="card project-card" to={`/p/${encodeURIComponent(p.name)}`} key={p.name}>
+          <div className="card project-card" key={p.name}>
+          <Link className="project-card__link" to={`/p/${encodeURIComponent(p.name)}`}>
             <div className="spread">
-              <h3 style={{ margin: 0 }}>{p.name}</h3>
-              {p.last_run && <RunChip status={p.last_run.status} />}
+              <h3 className="row" style={{ margin: 0, gap: 8 }}><ProjectDot name={p.name} />{p.name}</h3>
+              <span className="row" style={{ gap: 6 }}>
+                {!p.error && <DemoReadyBadge on={p.demo_ready !== false} />}
+                {p.last_run && <RunChip status={p.last_run.status} />}
+              </span>
             </div>
             {p.error ? (
               <>
@@ -122,8 +130,27 @@ export function HomePage() {
               </>
             )}
           </Link>
+          <div className="project-card__actions">
+            <button className="btn btn-sm btn-danger" onClick={() => setDeleting(p.name)}
+              title={`Delete ${p.name}: you confirm by typing its name, and it goes to the Trash`}>
+              Delete
+            </button>
+          </div>
+          </div>
         ))}
       </div>
+      {deleting && (
+        <DeleteDialog
+          project={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={(r) => {
+            setDeleting(null);
+            navigate("/", { replace: true, state: { deleted: r } });
+            reload();
+            window.scrollTo({ top: 0 });
+          }}
+        />
+      )}
     </div>
   );
 }

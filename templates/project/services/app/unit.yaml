@@ -49,6 +49,13 @@ defaults:
 #   output: dist           # the folder the unit's build command makes (keep it in .gitignore)
 #   to: docs               # repository folder, outside every unit folder (default site/<unit>)
 
+# How the console's Run it panel starts what this unit built (to try it at a review pause or before merging).
+# A Vite app with a preview script needs nothing here. The command keeps running: never put one like it
+# under defaults.commands, which run on every ticket and must finish.
+# serve:
+#   command: node server.js  # {port} becomes the port the console chose; PORT is set too
+#   build: true              # the unit's build command first (the default); false: none; or a command
+
 # Contracts: how this service talks to others. Other units depend only on these.
 # contracts:
 #   provides:

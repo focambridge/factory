@@ -86,13 +86,15 @@ export function GuidePage() {
         </ul>
         <h3 style={{ marginTop: 14 }}>Limits</h3>
         <ul className="clean">
-          <li>Largest size allowed: <b>{g.max_size}</b> (XS, S, M; larger must be split)</li>
+          <li>One ticket does one thing: a title that joins two things ("and", "&amp;", "plus", "as well as") is refused, so the work is split into two tickets in order (fixed phrases such as "drag and drop" are fine)</li>
+          <li>Largest size allowed: <b>{g.max_size}</b> (larger must be split; more, smaller tickets build more reliably)</li>
           <li>At most <b>{g.max_acceptance_criteria}</b> acceptance criteria per ticket</li>
           <li>At most <b>{g.max_affected_paths}</b> paths it may change, and an estimate of at most <b>{g.max_files_estimate}</b> files</li>
           <li>At most <b>{g.max_components}</b> infrastructure components and <b>{g.max_interfaces}</b> interfaces</li>
           <li>No placeholder text (TODO, TBD), no open questions, at least one criterion checked by a command</li>
           <li>A ticket must not mix infrastructure code (such as Terraform) with application code</li>
           <li>Dependencies must come earlier in the batch, or be merged into main already</li>
+          <li>A ticket may mention another ticket's id only if that ticket comes earlier and is in its dependencies</li>
         </ul>
       </div>
 

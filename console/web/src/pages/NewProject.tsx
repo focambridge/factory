@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useApi } from "../hooks";
 import { JobPanel } from "../components/JobPanel";
 import { Crumbs, ErrorNote, Explain, Note } from "../components/ui";
+import { DemoReadyMeaning, DemoReadySwitch } from "../components/DemoReady";
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
@@ -13,6 +14,7 @@ export function NewProjectPage() {
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  const [demo, setDemo] = useState(true);   // DEMO READY: on unless switched off
   const [err, setErr] = useState<string | null>(null);
   const options = (config?.modules || []).filter((m: any) => m.new_project && !m.error);
   const [job, setJob] = useState<string | null>(null);
@@ -64,6 +66,10 @@ export function NewProjectPage() {
       ) : (
         <div className="grid" style={{ gridTemplateColumns: "minmax(0,1fr) 320px" }}>
           <div className="card">
+            <div className="field" style={{ marginBottom: 16 }}>
+              <DemoReadySwitch on={demo} onChange={setDemo} />
+              <DemoReadyMeaning on={demo} />
+            </div>
             <label className="field">
               <span>Project name</span>
               <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. D501_Quiz_Builder" />
@@ -102,7 +108,7 @@ export function NewProjectPage() {
             <button
               className="btn btn-primary"
               disabled={!nameOk || !descOk}
-              onClick={() => api.post("/api/drafts", { name, description: desc, modules: chosen }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
+              onClick={() => api.post("/api/drafts", { name, description: desc, modules: chosen, demo_ready: demo }).then((j) => setJob(j.id)).catch((e) => setErr(e.message))}
             >
               {options.find((m: any) => chosen.includes(m.name) && m.new_project.button)?.new_project.button || "Draft the project with Claude"}
             </button>

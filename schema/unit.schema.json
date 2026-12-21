@@ -35,6 +35,19 @@
         "command": {"type": "string", "minLength": 1, "description": "Command run from the unit folder to make the output first. Default: the unit's build command, if it has one."}
       }
     },
+    "serve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "description": "How the console's Run it panel starts what this unit built, on this computer (console/backend/previews.py). Without it, a Vite app runs with its build and vite preview.",
+      "properties": {
+        "command": {"type": "string", "minLength": 1, "description": "Command run from the unit folder that starts the app and keeps running, e.g. npm run preview -- --port {port} --strictPort. {port} becomes the port the console chose; PORT is set to it too."},
+        "build": {"oneOf": [{"type": "boolean"}, {"type": "string", "minLength": 1}], "description": "Run the unit's build command first (true, the default), nothing (false), or this command instead."},
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "description": "First port to try; the next free one is used. Default 4173."},
+        "path": {"type": "string", "pattern": "^/", "description": "The page to open, e.g. / or /admin/. Default /."},
+        "wait_seconds": {"type": "integer", "minimum": 5, "maximum": 900, "description": "How long the app may take to answer once started. Default: previews.wait_seconds in config/factory.yaml."}
+      }
+    },
     "contracts": {
       "type": "object",
       "additionalProperties": false,
